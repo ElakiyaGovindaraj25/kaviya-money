@@ -1,0 +1,14 @@
+{
+  "name": "Kaviya's Money Tracker",
+  "short_name": "Kaviya Money",
+  "description": "Kaviya's bank balance, expenses, savings and limit alerts",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff8fb",
+  "theme_color": "#fff8fb",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
