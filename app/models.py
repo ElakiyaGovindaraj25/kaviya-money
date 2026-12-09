@@ -23,28 +23,12 @@ ExpenseType = Literal["shared", "personal"]
 SplitType = Literal["equal", "custom_amount", "custom_percentage"]
 SettlementDirection = Literal["payable", "receivable"]
 SettlementStatus = Literal["pending", "paid", "received"]
-SavingsKind = Literal["deposit", "withdraw"]
-AlertLevel = Literal["info", "warn", "danger", "good"]
-
-DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
-EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
-
-# Settings keys that hold a money amount Kaviya chooses herself.
-# None means "not set yet" — the app never invents a value for these.
-MONEY_SETTING_KEYS = [
-    "monthly_budget",
-    "shared_limit",
-    "savings_target",
-    "savings_goal",
-    "low_balance_alert",
-    "opening_balance",
-]
 
 
 class ExpenseCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     total_amount: float = Field(..., gt=0, le=10_000_000)
-    date: str = Field(..., pattern=DATE_PATTERN)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     category: str = Field(..., min_length=1, max_length=60)
     paid_by: str
     expense_type: ExpenseType
@@ -83,7 +67,7 @@ class ExpenseUpdate(ExpenseCreate):
 
 class SettlementAction(BaseModel):
     status: SettlementStatus
-    payment_date: Optional[str] = Field(default=None, pattern=DATE_PATTERN)
+    payment_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class CategoryCreate(BaseModel):
@@ -99,22 +83,7 @@ class CategoryCreate(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    """Every field is optional. Send a field as null to clear it ("not set").
-
-    Only the fields actually sent are changed (see `model_dump(exclude_unset=True)`).
-    """
-
     monthly_budget: Optional[float] = Field(default=None, ge=0, le=10_000_000)
-    shared_limit: Optional[float] = Field(default=None, ge=0, le=10_000_000)
-    shared_limit_excludes_rent: Optional[bool] = None
-    category_limits: Optional[Dict[str, float]] = None
-    savings_target: Optional[float] = Field(default=None, ge=0, le=10_000_000)
-    savings_goal: Optional[float] = Field(default=None, ge=0, le=100_000_000)
-    low_balance_alert: Optional[float] = Field(default=None, ge=0, le=10_000_000)
-    opening_balance: Optional[float] = Field(default=None, ge=-10_000_000, le=100_000_000)
-    opening_balance_date: Optional[str] = Field(default=None, pattern=DATE_PATTERN)
-    alert_email: Optional[str] = Field(default=None, max_length=200)
-    email_alerts_enabled: Optional[bool] = None
     default_shared_among: Optional[List[str]] = None
 
     @field_validator("default_shared_among")
@@ -132,41 +101,15 @@ class SettingsUpdate(BaseModel):
             raise ValueError("At least one default member must be selected")
         return cleaned
 
-    @field_validator("category_limits")
-    @classmethod
-    def validate_category_limits(cls, v: Optional[Dict[str, float]]) -> Optional[Dict[str, float]]:
-        if v is None:
-            return None
-        cleaned: Dict[str, float] = {}
-        for cat, amt in v.items():
-            name = str(cat).strip()
-            if not name:
-                continue
-            val = float(amt)
-            if val < 0:
-                raise ValueError(f"Limit for {name} cannot be negative")
-            if val > 0:
-                cleaned[name] = round(val, 2)
-        return cleaned
 
-    @field_validator("alert_email", mode="before")
-    @classmethod
-    def validate_email(cls, v: object) -> Optional[str]:
-        if v is None:
-            return None
-        val = str(v).strip()
-        if not val:
-            return None
-        import re
-
-        if not re.match(EMAIL_PATTERN, val):
-            raise ValueError("Please enter a valid email address")
-        return val
+SavingsKind = Literal["deposit", "withdraw"]
 
 
 class IncomeCreate(BaseModel):
+    """Salary or other money credited to Kaviya's bank account."""
+
     amount: float = Field(..., gt=0, le=100_000_000)
-    date: str = Field(..., pattern=DATE_PATTERN)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     source: str = Field(default="Salary", max_length=60)
     notes: str = Field(default="", max_length=300)
 
@@ -177,8 +120,10 @@ class IncomeCreate(BaseModel):
 
 
 class SavingsCreate(BaseModel):
+    """Money Kaviya moves into savings (deposit) or takes back out (withdraw)."""
+
     amount: float = Field(..., gt=0, le=100_000_000)
-    date: str = Field(..., pattern=DATE_PATTERN)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     kind: SavingsKind = "deposit"
     notes: str = Field(default="", max_length=300)
 
@@ -186,13 +131,3 @@ class SavingsCreate(BaseModel):
     @classmethod
     def strip_text(cls, v: object) -> str:
         return str(v or "").strip()
-
-
-class AlertNotify(BaseModel):
-    """An alert the app raised. `key` is unique per alert per month (e.g. 2026-12:shared:50),
-    so each one is emailed at most once."""
-
-    key: str = Field(..., min_length=3, max_length=120)
-    level: AlertLevel = "info"
-    title: str = Field(..., min_length=1, max_length=160)
-    message: str = Field(..., min_length=1, max_length=1000)

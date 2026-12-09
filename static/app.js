@@ -18,15 +18,13 @@
   ];
 
   const VIEW_META = {
-    dashboard: ["Dashboard", "Kaviya's money, limits and savings at a glance"],
+    dashboard: ["Dashboard", "Kaviya's monthly personal & shared expense overview"],
     "add-expense": ["Add Expense", "Record shared household bills or personal items"],
-    bank: ["Bank & Income", "Your bank balance, salary and other income"],
-    savings: ["My Savings", "Month-by-month savings, target and goal"],
-    alerts: ["Alerts", "Limits you set, and what's close or crossed"],
-    history: ["Expense History", "Review, filter, edit or delete your expenses"],
+    savings: ["My Savings", "Income, month-wise savings and your total"],
+    history: ["Expense History", "Review, filter, edit, delete, or export your expenses"],
     settlements: ["My Settlements", "Track whom Kaviya needs to pay and who owes Kaviya"],
     analytics: ["Monthly Analytics", "Understand Kaviya's spending trends and category breakdown"],
-    settings: ["Settings", "Your bank balance, limits, savings target, goal and email alerts"],
+    settings: ["Settings", "Manage Kaviya's budget, categories, and data backups"],
   };
 
   const state = {
@@ -40,9 +38,7 @@
     anaFilter: { year: "", month: "" },
     expensesCache: [],
     editingExpenseId: null,
-    money: null,
     savKind: "deposit",
-    notifiedKeys: new Set(),
   };
 
   // Helpers
@@ -101,6 +97,17 @@
       throw new Error(msg);
     }
     return res.json();
+  }
+
+  function triggerExport(kind, queryString = "") {
+    if (state.backendMode === "supabase" && window.SupabaseExpenseStore) {
+      const params = new URLSearchParams(queryString);
+      if (kind === "csv") window.SupabaseExpenseStore.exportCsv(params);
+      else window.SupabaseExpenseStore.exportExcel(params);
+      return;
+    }
+    const suffix = queryString ? `?${queryString}` : "";
+    window.location.href = `./api/export/${kind}${suffix}`;
   }
 
   function toast(message, type = "success") {
@@ -180,22 +187,15 @@
       btn.classList.toggle("active", btn.dataset.view === viewName);
     });
 
-    document.querySelectorAll(".bn-item[data-view], .bn-add").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.view === viewName);
-    });
-
-    const [title, subtitle] = VIEW_META[viewName] || ["Kaviya's Money Tracker", ""];
+    const [title, subtitle] = VIEW_META[viewName] || ["My Expense Tracker", ""];
     $("pageTitle").textContent = title;
     $("pageSubtitle").textContent = subtitle;
 
     closeSidebar();
-    window.scrollTo(0, 0);
 
     if (viewName === "dashboard") loadDashboard();
     else if (viewName === "add-expense") initAddForm();
-    else if (viewName === "bank") loadBank();
     else if (viewName === "savings") loadSavings();
-    else if (viewName === "alerts") loadAlerts();
     else if (viewName === "history") loadHistory();
     else if (viewName === "settlements") loadSettlements();
     else if (viewName === "analytics") loadAnalytics();
@@ -230,9 +230,8 @@
     if (state.dashFilter.year) params.set("year", state.dashFilter.year);
     if (state.dashFilter.month) params.set("month", state.dashFilter.month);
 
-    const [data] = await Promise.all([api(`/api/dashboard?${params.toString()}`), refreshMoney()]);
+    const data = await api(`/api/dashboard?${params.toString()}`);
     state.periods = data.periods;
-    renderMoneyHero();
 
     if (!state.dashFilter.year) state.dashFilter.year = data.filter.year;
     if (!state.dashFilter.month) state.dashFilter.month = data.filter.month;
@@ -334,7 +333,6 @@
           });
           toast(status === "paid" ? "Marked as Paid" : "Marked as Received");
           await Promise.all([loadDashboard(), refreshBadge()]);
-          await notifyAlerts();
         });
       });
     }
@@ -558,7 +556,7 @@
       if (formState.expense_type === "personal") {
         return {
           valid: true,
-          swathiShare: amount,
+          myShare: amount,
           shares: { [PRIMARY_USER]: amount },
           settlements: [],
           summaryText: `Personal expense — 100% counted for ${PRIMARY_USER}, no settlement needed.`,
@@ -580,7 +578,7 @@
         members.forEach((m) => (shares[m] = Math.round(((amount * (Number(formState.custom_percentages[m]) || 0)) / 100) * 100) / 100));
       }
 
-      const swathiShare = shares[PRIMARY_USER] || 0;
+      const myShare = shares[PRIMARY_USER] || 0;
       const settlements = [];
       if (formState.paid_by === PRIMARY_USER) {
         members.forEach((m) => {
@@ -588,11 +586,11 @@
             settlements.push({ dir: "receivable", member: m, amount: shares[m] });
           }
         });
-      } else if (swathiShare > 0) {
-        settlements.push({ dir: "payable", member: formState.paid_by, amount: swathiShare });
+      } else if (myShare > 0) {
+        settlements.push({ dir: "payable", member: formState.paid_by, amount: myShare });
       }
 
-      return { valid: true, swathiShare, shares, settlements };
+      return { valid: true, myShare, shares, settlements };
     }
 
     function updatePreview() {
@@ -631,7 +629,7 @@
       previewEl.innerHTML = `
         <div class="preview-highlight">
           <div class="kpi-label">My Share (Counts Toward My Spending)</div>
-          <div class="big">${formatINR(prev.swathiShare)}</div>
+          <div class="big">${formatINR(prev.myShare)}</div>
           ${
             formState.expense_type === "shared"
               ? `<div class="kpi-hint">Out of ${formatINR(Number(formState.total_amount) || 0)} total bill</div>`
@@ -812,8 +810,8 @@
   function initAddForm() {
     addFormController = buildExpenseForm($("addExpenseForm"), $("addPreviewBody"), null, async (payload) => {
       await api("/api/expenses", { method: "POST", body: JSON.stringify(payload) });
-      toast("Expense saved & your share updated!");
-      await Promise.all([refreshBadge(), afterMoneyChange()]);
+      toast(`Expense saved & ${PRIMARY_USER}'s share updated!`);
+      await refreshBadge();
       state.dashFilter.year = payload.date.slice(0, 4);
       state.dashFilter.month = payload.date.slice(5, 7);
       switchView("dashboard");
@@ -895,7 +893,7 @@
           await api(`/api/expenses/${id}`, { method: "PUT", body: JSON.stringify(payload) });
           $("editModal").classList.add("hidden");
           toast("Expense updated & balances recalculated!");
-          await Promise.all([loadHistory(), refreshBadge(), afterMoneyChange()]);
+          await Promise.all([loadHistory(), refreshBadge()]);
         });
       });
     });
@@ -911,7 +909,7 @@
         if (!ok) return;
         await api(`/api/expenses/${id}`, { method: "DELETE" });
         toast("Expense deleted");
-        await Promise.all([loadHistory(), refreshBadge(), afterMoneyChange()]);
+        await Promise.all([loadHistory(), refreshBadge()]);
       });
     });
   }
@@ -1039,7 +1037,7 @@
             ? "Marked as Received! Pending balance updated."
             : "Reverted to Pending."
         );
-        await Promise.all([loadSettlements(), refreshBadge(), afterMoneyChange()]);
+        await Promise.all([loadSettlements(), refreshBadge()]);
       });
     });
   }
@@ -1145,42 +1143,12 @@
     state.settings = await api("/api/settings");
   }
 
-  function numOrEmpty(v) {
-    return v === null || v === undefined ? "" : String(v);
-  }
-
   async function renderSettingsView() {
     await loadSettings();
-    const s = state.settings;
-    $("settingOpening").value = numOrEmpty(s.opening_balance);
-    $("settingOpeningDate").value = s.opening_balance_date || "";
-    $("settingLowBalance").value = numOrEmpty(s.low_balance_alert);
-    $("settingBudget").value = numOrEmpty(s.monthly_budget);
-    $("settingSharedLimit").value = numOrEmpty(s.shared_limit);
-    $("settingExcludeRent").checked = !!s.shared_limit_excludes_rent;
-    $("settingSavingsTarget").value = numOrEmpty(s.savings_target);
-    $("settingSavingsGoal").value = numOrEmpty(s.savings_goal);
-    $("settingAlertEmail").value = s.alert_email || "";
-    $("settingEmailOn").checked = !!s.email_alerts_enabled;
-    $("emailSetupHint").textContent =
-      state.backendMode === "api"
-        ? "Get the same alerts by email (needs SMTP set up on Vercel — see README)"
-        : "Email needs the Vercel deployment. In-app alerts work everywhere.";
+    // Empty until Kaviya sets her own budget
+    $("settingBudget").value = state.settings.monthly_budget ? state.settings.monthly_budget : "";
 
-    const limits = s.category_limits || {};
-    $("categoryLimitRows").innerHTML = s.categories
-      .map(
-        (c) => `
-        <div class="cat-limit-row">
-          <label for="catLimit-${c.id}">${escapeHtml(c.name)}</label>
-          <input id="catLimit-${c.id}" type="number" inputmode="decimal" min="0" step="1" class="input"
-            data-cat-limit="${escapeHtml(c.name)}" placeholder="No limit" value="${escapeHtml(numOrEmpty(limits[c.name]))}" />
-        </div>
-      `
-      )
-      .join("");
-
-    const defaults = s.default_shared_among || [];
+    const defaults = state.settings.default_shared_among || [];
     $("settingDefaultMembers").innerHTML = HOUSE_MEMBERS.map((m) => {
       const checked = defaults.includes(m);
       return `
@@ -1219,632 +1187,6 @@
         renderSettingsView();
       });
     });
-  }
-
-  // =========================================================================
-  // MONEY: BANK BALANCE, SAVINGS, LIMIT ALERTS & SAVINGS COACH
-  // Every amount used here comes from what Kaviya typed in. Nothing is assumed:
-  // a limit or goal that is not set simply produces no alert.
-  // =========================================================================
-  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const MONTH_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-  function ymLabel(ym, long = false) {
-    const [y, m] = ym.split("-").map(Number);
-    return `${(long ? MONTH_LONG : MONTH_SHORT)[m - 1]} ${y}`;
-  }
-  function addMonths(ym, k) {
-    const [y, m] = ym.split("-").map(Number);
-    const d = new Date(y, m - 1 + k, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  }
-  function daysInMonth(ym) {
-    const [y, m] = ym.split("-").map(Number);
-    return new Date(y, m, 0).getDate();
-  }
-  function prettyDate(iso) {
-    const [y, m, d] = iso.split("-").map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  }
-  const isSet = (v) => v !== null && v !== undefined && Number(v) > 0;
-
-  async function refreshMoney() {
-    const [settings, income, savings, expenses, settlements] = await Promise.all([
-      api("/api/settings"),
-      api("/api/income"),
-      api("/api/savings"),
-      api("/api/expenses"),
-      api("/api/settlements"),
-    ]);
-    state.settings = settings;
-    state.money = computeMoney(settings, income.items || [], savings.items || [], expenses.items || [], settlements.items || []);
-    updateAlertBadges();
-    return state.money;
-  }
-
-  function monthStats(ym, s, income, savings, expenses) {
-    const out = { ym, income: 0, deposits: 0, withdrawals: 0, saved: 0, spent: 0, shared: 0, sharedForLimit: 0, personal: 0, cats: {}, spendDays: new Set() };
-    income.forEach((i) => { if (i.date.slice(0, 7) === ym) out.income += i.amount; });
-    savings.forEach((v) => {
-      if (v.date.slice(0, 7) !== ym) return;
-      if (v.kind === "withdraw") out.withdrawals += v.amount;
-      else out.deposits += v.amount;
-    });
-    out.saved = out.deposits - out.withdrawals;
-    expenses.forEach((e) => {
-      if (e.date.slice(0, 7) !== ym) return;
-      const share = Number(e.my_share) || 0;
-      if (share <= 0) return;
-      out.spent += share;
-      if (e.expense_type === "shared") {
-        out.shared += share;
-        if (!(s.shared_limit_excludes_rent && e.category === "Rent")) out.sharedForLimit += share;
-      } else {
-        out.personal += share;
-      }
-      out.cats[e.category] = (out.cats[e.category] || 0) + share;
-      out.spendDays.add(e.date);
-    });
-    return out;
-  }
-
-  function computeMoney(s, income, savings, expenses, settlements) {
-    const today = todayISO();
-    const ym = today.slice(0, 7);
-    const hasOpening = s.opening_balance !== null && s.opening_balance !== undefined;
-    const since = s.opening_balance_date || "0000-00-00";
-
-    // Bank balance: opening + income − savings moved out + savings taken back
-    //               − bills Kaviya paid herself ± roommate settlements actually paid/received
-    const parts = { opening: hasOpening ? Number(s.opening_balance) : 0, income: 0, savedOut: 0, savedBack: 0, paid: 0, settleIn: 0, settleOut: 0 };
-    income.forEach((i) => { if (i.date >= since) parts.income += i.amount; });
-    savings.forEach((v) => {
-      if (v.date < since) return;
-      if (v.kind === "withdraw") parts.savedBack += v.amount;
-      else parts.savedOut += v.amount;
-    });
-    expenses.forEach((e) => {
-      if (e.date < since) return;
-      if (e.expense_type === "personal" || e.paid_by === PRIMARY_USER) parts.paid += Number(e.total_amount) || 0;
-    });
-    settlements.forEach((st) => {
-      const d = st.payment_date;
-      if (!d || d < since) return;
-      if (st.direction === "receivable" && st.status === "received") parts.settleIn += st.amount;
-      if (st.direction === "payable" && st.status === "paid") parts.settleOut += st.amount;
-    });
-    const balance = parts.opening + parts.income - parts.savedOut + parts.savedBack - parts.paid + parts.settleIn - parts.settleOut;
-
-    const month = monthStats(ym, s, income, savings, expenses);
-    const lastMonth = monthStats(addMonths(ym, -1), s, income, savings, expenses);
-
-    // Savings by month (all time)
-    const byMonth = {};
-    savings.forEach((v) => {
-      const k = v.date.slice(0, 7);
-      byMonth[k] = byMonth[k] || { deposits: 0, withdrawals: 0 };
-      if (v.kind === "withdraw") byMonth[k].withdrawals += v.amount;
-      else byMonth[k].deposits += v.amount;
-    });
-    const savedMonths = Object.keys(byMonth).sort();
-    const months = [];
-    if (savedMonths.length) {
-      for (let k = savedMonths[0]; k <= ym; k = addMonths(k, 1)) months.push(k);
-    }
-    let running = 0;
-    const savingsRows = months.map((k) => {
-      const d = byMonth[k] || { deposits: 0, withdrawals: 0 };
-      const net = d.deposits - d.withdrawals;
-      running += net;
-      return { ym: k, deposits: d.deposits, withdrawals: d.withdrawals, net, running };
-    });
-    const totalSaved = running;
-    const avgSaved = savingsRows.length ? totalSaved / savingsRows.length : 0;
-
-    // Target streak: months in a row meeting the target (this month counts once it is met)
-    let streak = 0;
-    if (isSet(s.savings_target)) {
-      const rows = [...savingsRows].reverse();
-      let i = 0;
-      if (rows[0] && rows[0].ym === ym && rows[0].net < s.savings_target) i = 1;
-      for (; i < rows.length && rows[i].net >= s.savings_target; i++) streak++;
-    }
-
-    const money = {
-      today, ym, hasOpening, since, parts, balance, month, lastMonth, savingsRows, totalSaved, avgSaved, streak,
-      income, savings, expenses, settlements, settings: s,
-    };
-    money.alerts = buildAlerts(money);
-    money.coach = buildCoach(money);
-    return money;
-  }
-
-  function limitAlert(alerts, ym, id, label, used, limit) {
-    if (!isSet(limit)) return;
-    const pct = used / limit;
-    const left = limit - used;
-    const pctTxt = Math.round(pct * 100);
-    if (pct >= 1) {
-      alerts.push({
-        key: `${ym}:${id}:100`, level: "danger",
-        title: `${label} limit crossed by ${formatINR(-left)}`,
-        message: `You've spent ${formatINR(used)} against your ${formatINR(limit)} limit this month. Indha maasam innum venaam — every extra rupee now comes out of your savings.`,
-      });
-    } else if (pct >= 0.8) {
-      alerts.push({
-        key: `${ym}:${id}:80`, level: "warn",
-        title: `Only ${formatINR(left)} left in your ${label.toLowerCase()} limit`,
-        message: `You've used ${pctTxt}% (${formatINR(used)} of ${formatINR(limit)}). Slow down and finish the month within ${formatINR(left)}.`,
-      });
-    } else if (pct >= 0.5) {
-      alerts.push({
-        key: `${ym}:${id}:50`, level: "info",
-        title: `Balance ${formatINR(left)} only in your ${label.toLowerCase()} limit`,
-        message: `Half of your ${formatINR(limit)} limit is used (${formatINR(used)}). Selavu-a kammi pannunga, illa ${formatINR(left)} kulla mudichukonga.`,
-      });
-    }
-  }
-
-  function buildAlerts(m) {
-    const s = m.settings;
-    const A = [];
-    limitAlert(A, m.ym, "shared", "Shared expenses", m.month.sharedForLimit, s.shared_limit);
-    limitAlert(A, m.ym, "budget", "Monthly budget", m.month.spent, s.monthly_budget);
-    Object.entries(s.category_limits || {}).forEach(([cat, lim]) => {
-      const slug = cat.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-      limitAlert(A, m.ym, `cat-${slug}`, cat, m.month.cats[cat] || 0, lim);
-    });
-    if (m.hasOpening && isSet(s.low_balance_alert) && m.balance < s.low_balance_alert) {
-      A.push({
-        key: `${m.today}:lowbal`, level: "danger",
-        title: `Bank balance is low: ${formatINR(m.balance)}`,
-        message: `That's below the ${formatINR(s.low_balance_alert)} you set. Pay only what's essential till your next salary.`,
-      });
-    }
-    if (isSet(s.savings_target)) {
-      const saved = m.month.saved;
-      const day = Number(m.today.slice(8, 10));
-      if (saved >= s.savings_target) {
-        A.push({
-          key: `${m.ym}:savings:done`, level: "good",
-          title: "This month's savings target is done",
-          message: `You saved ${formatINR(saved)} against your ${formatINR(s.savings_target)} target. Super, Kaviya! Anything more is a bonus.`,
-        });
-      } else if (day >= 20) {
-        const rem = s.savings_target - Math.max(0, saved);
-        A.push({
-          key: `${m.ym}:savings:pending`, level: "warn",
-          title: `${formatINR(rem)} more to reach your savings target`,
-          message: `Saved ${formatINR(Math.max(0, saved))} of ${formatINR(s.savings_target)} this month. Move it now before it gets spent — save first, spend later.`,
-        });
-      }
-    }
-    const order = { danger: 0, warn: 1, info: 2, good: 3 };
-    return A.sort((a, b) => order[a.level] - order[b.level]);
-  }
-
-  function buildCoach(m) {
-    const s = m.settings;
-    const tips = [];
-    const day = Number(m.today.slice(8, 10));
-    const daysLeft = daysInMonth(m.ym) - day + 1;
-
-    if (!m.hasOpening) {
-      tips.push({ tone: "info", text: "Start by entering your bank balance — then every salary, saving and bill keeps it up to date." });
-    }
-    if (isSet(s.savings_target)) {
-      const saved = Math.max(0, m.month.saved);
-      if (saved >= s.savings_target) {
-        tips.push({ tone: "good", text: `Target hit: ${formatINR(saved)} saved this month. Extra savings now go straight towards your goal.` });
-      } else {
-        const rem = s.savings_target - saved;
-        tips.push({ tone: "warn", text: `${formatINR(rem)} more to reach this month's ${formatINR(s.savings_target)} target. Move it right after salary so it can't be spent.` });
-      }
-    } else {
-      tips.push({ tone: "info", text: "Set a monthly savings target in Settings so I can show how close you are each month." });
-    }
-    if (m.month.income > 0) {
-      const rate = Math.round((m.month.saved / m.month.income) * 100);
-      tips.push({ tone: rate >= 20 ? "good" : "info", text: `You've saved ${rate}% of this month's income (${formatINR(Math.max(0, m.month.saved))} of ${formatINR(m.month.income)}).` });
-    }
-    if (m.streak >= 2) {
-      tips.push({ tone: "good", text: `${m.streak} months in a row at or above your savings target. Keep the streak going!` });
-    }
-    if (isSet(s.savings_goal)) {
-      const rem = s.savings_goal - m.totalSaved;
-      if (rem <= 0) tips.push({ tone: "good", text: `Goal of ${formatINR(s.savings_goal)} reached. Time to set a bigger one!` });
-      else if (m.avgSaved > 0) {
-        const eta = addMonths(m.ym, Math.ceil(rem / m.avgSaved));
-        tips.push({ tone: "info", text: `At your average of ${formatINR(Math.round(m.avgSaved))}/month you'll reach ${formatINR(s.savings_goal)} around ${ymLabel(eta, true)}.` });
-      }
-    }
-    const top = Object.entries(m.month.cats).sort((a, b) => b[1] - a[1])[0];
-    if (top && top[1] > 0) {
-      const cut = Math.round(top[1] * 0.2);
-      tips.push({ tone: "info", text: `${top[0]} is your biggest spend this month (${formatINR(top[1])}). Spending 20% less there keeps ${formatINR(cut)} a month — ${formatINR(cut * 12)} a year.` });
-    }
-    if (m.lastMonth.spent > 0) {
-      const diff = m.month.spent - m.lastMonth.spent;
-      tips.push({
-        tone: diff > 0 ? "warn" : "good",
-        text: diff > 0
-          ? `You've already spent ${formatINR(diff)} more than all of last month (${formatINR(m.lastMonth.spent)}).`
-          : `So far ${formatINR(-diff)} under last month's total of ${formatINR(m.lastMonth.spent)}.`,
-      });
-    }
-    const noSpend = day - m.month.spendDays.size;
-    if (day > 1 && noSpend > 0) {
-      tips.push({ tone: "good", text: `${noSpend} no-spend day${noSpend === 1 ? "" : "s"} this month — each one is money that stays with you.` });
-    }
-    if (isSet(s.monthly_budget)) {
-      const left = Math.min(s.monthly_budget - m.month.spent, m.hasOpening ? m.balance : Infinity);
-      if (left > 0) tips.push({ tone: "info", text: `Safe to spend: ${formatINR(Math.floor(left / daysLeft))} a day for the next ${daysLeft} day${daysLeft === 1 ? "" : "s"}.` });
-    }
-    return tips;
-  }
-
-  function alertItemHtml(a) {
-    const tag = { danger: "Alert", warn: "Warning", info: "Heads up", good: "Well done" }[a.level];
-    return `
-      <div class="alert-item alert-${a.level}" role="status">
-        <span class="alert-dot" aria-hidden="true"></span>
-        <div>
-          <div class="alert-title"><span class="alert-tag">${tag}</span>${escapeHtml(a.title)}</div>
-          <div class="alert-msg">${escapeHtml(a.message)}</div>
-        </div>
-      </div>`;
-  }
-
-  function emptyAlertsHtml() {
-    const s = state.settings || {};
-    const anySet = isSet(s.shared_limit) || isSet(s.monthly_budget) || isSet(s.savings_target) || isSet(s.low_balance_alert) || Object.keys(s.category_limits || {}).length;
-    return anySet
-      ? `<div class="empty-state">All good — you're within every limit you set.</div>`
-      : `<div class="empty-state">No limits set yet. <button class="btn btn-soft btn-sm" data-goto-inline="settings">Set my limits</button></div>`;
-  }
-
-  function bindInlineGoto(root) {
-    root.querySelectorAll("[data-goto-inline]").forEach((b) => b.addEventListener("click", () => switchView(b.getAttribute("data-goto-inline"))));
-  }
-
-  function updateAlertBadges() {
-    const n = (state.money?.alerts || []).filter((a) => a.level !== "good").length;
-    [["alertsBadge"], ["topAlertsCount"], ["bnAlertsCount"]].forEach(([id]) => {
-      const el = $(id);
-      if (!el) return;
-      el.textContent = String(n);
-      el.classList.toggle("hidden", n === 0);
-    });
-  }
-
-  function renderMoneyHero() {
-    const m = state.money;
-    if (!m) return;
-    const s = m.settings;
-    $("heroBalance").textContent = m.hasOpening ? formatINR(Math.round(m.balance * 100) / 100) : "Not set";
-    $("heroBalance").classList.toggle("neg", m.hasOpening && m.balance < 0);
-    $("heroBalanceHint").textContent = m.hasOpening
-      ? `Opening ${formatINR(s.opening_balance)} on ${prettyDate(s.opening_balance_date || m.today)}`
-      : "Enter your bank balance below to start.";
-    $("heroIncome").textContent = formatINR(m.month.income);
-    $("heroSaved").textContent = formatINR(m.month.saved);
-    $("heroSpent").textContent = formatINR(m.month.spent);
-
-    const daysLeft = daysInMonth(m.ym) - Number(m.today.slice(8, 10)) + 1;
-    let safe;
-    if (!isSet(s.monthly_budget)) safe = "Set a monthly budget in Settings to see how much you can safely spend each day.";
-    else {
-      const left = Math.min(s.monthly_budget - m.month.spent, m.hasOpening ? m.balance : Infinity);
-      safe = left > 0
-        ? `Safe to spend: <strong>${formatINR(Math.floor(left / daysLeft))}/day</strong> for the next ${daysLeft} day${daysLeft === 1 ? "" : "s"}`
-        : "Budget used up — try no-spend days till month end.";
-    }
-    $("heroSafe").innerHTML = safe;
-
-    $("onboardingCard").classList.toggle("hidden", m.hasOpening);
-    if (!m.hasOpening && !$("openingDate").value) $("openingDate").value = m.today;
-
-    const list = $("dashAlertsList");
-    list.innerHTML = m.alerts.length ? m.alerts.slice(0, 4).map(alertItemHtml).join("") : emptyAlertsHtml();
-    bindInlineGoto(list);
-    $("dashAlertsSub").textContent = m.alerts.length ? `${m.alerts.length} alert${m.alerts.length === 1 ? "" : "s"} for ${ymLabel(m.ym, true)}` : "Based on the limits you set";
-
-    $("coachList").innerHTML = m.coach
-      .slice(0, 5)
-      .map((t) => `<div class="coach-item coach-${t.tone}">${escapeHtml(t.text)}</div>`)
-      .join("");
-  }
-
-  function showAlertPopup(a) {
-    const tag = { danger: "Alert", warn: "Warning", info: "Heads up", good: "Well done" }[a.level];
-    const cls = { danger: "pill-red", warn: "pill-amber", info: "pill-purple", good: "pill-green" }[a.level];
-    $("alertModalTag").className = `pill-badge ${cls}`;
-    $("alertModalTag").textContent = tag;
-    $("alertModalTitle").textContent = a.title;
-    $("alertModalMessage").textContent = a.message;
-    $("alertModal").classList.remove("hidden");
-    $("alertModalOk").focus();
-  }
-
-  async function notifyAlerts() {
-    const alerts = state.money?.alerts || [];
-    for (const a of alerts) {
-      if (state.notifiedKeys.has(a.key)) continue;
-      state.notifiedKeys.add(a.key);
-      try {
-        await api("/api/alerts/notify", { method: "POST", body: JSON.stringify(a) });
-      } catch (_) {
-        // Email is optional — the in-app alert is already showing.
-      }
-    }
-  }
-
-  // Call after anything that changes money. Pops up the most important NEW alert.
-  async function afterMoneyChange() {
-    const before = new Set((state.money?.alerts || []).map((a) => a.key));
-    await refreshMoney();
-    const fresh = state.money.alerts.filter((a) => !before.has(a.key));
-    if (fresh.length) showAlertPopup(fresh[0]);
-    if (state.activeView === "dashboard") renderMoneyHero();
-    await notifyAlerts();
-  }
-
-  function entryRowHtml({ id, kind, date, title, sub, amount, sign, cls }) {
-    return `
-      <div class="entry-row">
-        <div class="entry-main">
-          <strong>${escapeHtml(title)}</strong>
-          <div class="exp-sub">${escapeHtml(prettyDate(date))}${sub ? ` • ${escapeHtml(sub)}` : ""}</div>
-        </div>
-        <strong class="entry-amt ${cls || ""}">${sign}${formatINR(amount)}</strong>
-        <button class="btn btn-sm btn-red" data-del-${kind}="${id}" aria-label="Delete entry">Delete</button>
-      </div>`;
-  }
-
-  // ------------------------------------------------------------ BANK & INCOME
-  async function loadBank() {
-    const m = await refreshMoney();
-    const s = m.settings;
-    $("bankBalance").textContent = m.hasOpening ? formatINR(Math.round(m.balance * 100) / 100) : "Not set";
-    $("bankBalanceHint").textContent = m.hasOpening
-      ? `Since ${prettyDate(s.opening_balance_date || m.today)}`
-      : "Set your opening balance in Settings or on the dashboard";
-    $("bankIncomeMonth").textContent = formatINR(m.month.income);
-    const yr = m.ym.slice(0, 4);
-    $("bankIncomeYear").textContent = `${yr}: ${formatINR(m.income.filter((i) => i.date.startsWith(yr)).reduce((t, i) => t + i.amount, 0))}`;
-    $("bankSaveRate").textContent = m.month.income > 0 ? `${Math.round((m.month.saved / m.month.income) * 100)}%` : "—";
-
-    const p = m.parts;
-    const row = (label, val, sign, color) =>
-      `<div class="preview-row"><span>${label}</span><strong style="color:${color}">${sign}${formatINR(val)}</strong></div>`;
-    $("bankBreakdown").innerHTML = m.hasOpening
-      ? [
-          row("Opening balance", p.opening, "", "var(--text)"),
-          row("Salary & income", p.income, "+", "var(--green)"),
-          row("Moved to savings", p.savedOut, "−", "var(--purple-dark)"),
-          row("Taken back from savings", p.savedBack, "+", "var(--green)"),
-          row("Bills you paid (full amount)", p.paid, "−", "var(--red)"),
-          row("Roommates paid you back", p.settleIn, "+", "var(--green)"),
-          row("You paid roommates", p.settleOut, "−", "var(--red)"),
-          `<div class="preview-row total-row"><span>Available now</span><strong>${formatINR(Math.round(m.balance * 100) / 100)}</strong></div>`,
-        ].join("")
-      : `<div class="empty-state">Set your opening bank balance first.</div>`;
-
-    if (!$("incomeDate").value) $("incomeDate").value = m.today;
-    updateIncomePreview();
-
-    const list = $("incomeList");
-    $("incomeSummary").textContent = `${m.income.length} entr${m.income.length === 1 ? "y" : "ies"} • total ${formatINR(m.income.reduce((t, i) => t + i.amount, 0))}`;
-    list.innerHTML = m.income.length
-      ? m.income
-          .map((i) => entryRowHtml({ id: i.id, kind: "income", date: i.date, title: i.source || "Income", sub: i.notes, amount: i.amount, sign: "+", cls: "pos" }))
-          .join("")
-      : `<div class="empty-state">No income added yet. Add your salary above when it's credited.</div>`;
-    list.querySelectorAll("[data-del-income]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const ok = await confirmDialog("Delete income", "Remove this income entry? Your bank balance will be recalculated.");
-        if (!ok) return;
-        await api(`/api/income/${btn.getAttribute("data-del-income")}`, { method: "DELETE" });
-        toast("Income entry deleted");
-        await afterMoneyChange();
-        loadBank();
-      })
-    );
-  }
-
-  function updateIncomePreview() {
-    const amt = Number($("incomeAmount").value) || 0;
-    const sv = Number($("incomeSaveNow").value) || 0;
-    const el = $("incomeSavePreview");
-    if (!sv) {
-      el.textContent = "Nothing goes to savings unless you type an amount.";
-      return;
-    }
-    const after = state.money && state.money.hasOpening ? ` • bank after this ${formatINR(state.money.balance + amt - sv)}` : "";
-    el.textContent = `${formatINR(sv)} to savings • ${formatINR(Math.max(0, amt - sv))} left to use${after}`;
-  }
-
-  async function submitIncome(e) {
-    e.preventDefault();
-    const err = $("incomeError");
-    err.classList.add("hidden");
-    const amount = Number($("incomeAmount").value);
-    const saveNow = Number($("incomeSaveNow").value) || 0;
-    const date = $("incomeDate").value || todayISO();
-    const fail = (msg) => {
-      err.textContent = msg;
-      err.classList.remove("hidden");
-    };
-    if (!(amount > 0)) return fail("Type the amount that was credited.");
-    if (saveNow < 0) return fail("Savings amount can't be negative.");
-    if (saveNow > amount) return fail("The savings amount is more than this income. Check the numbers.");
-    const source = $("incomeSource").value;
-    try {
-      await api("/api/income", {
-        method: "POST",
-        body: JSON.stringify({ amount, date, source, notes: $("incomeNotes").value.trim() }),
-      });
-      if (saveNow > 0) {
-        await api("/api/savings", {
-          method: "POST",
-          body: JSON.stringify({ amount: saveNow, date, kind: "deposit", notes: `From ${source.toLowerCase()}` }),
-        });
-      }
-    } catch (ex) {
-      return fail(ex.message);
-    }
-    $("incomeForm").reset();
-    $("incomeDate").value = todayISO();
-    toast(saveNow > 0 ? `${source} added and ${formatINR(saveNow)} moved to savings` : `${source} added to your bank balance`);
-    await afterMoneyChange();
-    loadBank();
-  }
-
-  // ------------------------------------------------------------ SAVINGS
-  async function loadSavings() {
-    const m = await refreshMoney();
-    const s = m.settings;
-    $("savTotal").textContent = formatINR(m.totalSaved);
-    $("savTotalHint").textContent = m.savingsRows.length ? `Since ${ymLabel(m.savingsRows[0].ym, true)}` : "Add your first saving below";
-    $("savMonth").textContent = formatINR(m.month.saved);
-    $("savMonthHint").textContent = isSet(s.savings_target)
-      ? m.month.saved >= s.savings_target
-        ? `Target ${formatINR(s.savings_target)} reached`
-        : `${formatINR(s.savings_target - Math.max(0, m.month.saved))} more to reach ${formatINR(s.savings_target)}`
-      : "Set a monthly target in Settings";
-    $("savAvg").textContent = formatINR(Math.round(m.avgSaved));
-    $("savAvgHint").textContent = m.savingsRows.length ? `Over ${m.savingsRows.length} month${m.savingsRows.length === 1 ? "" : "s"}` : "Across months you saved";
-    $("savStreak").textContent = isSet(s.savings_target) ? `${m.streak} month${m.streak === 1 ? "" : "s"}` : "—";
-    $("savStreakHint").textContent = isSet(s.savings_target) ? "In a row at or above your target" : "Needs a monthly target";
-
-    if (isSet(s.savings_goal)) {
-      const pct = Math.max(0, Math.min(100, (m.totalSaved / s.savings_goal) * 100));
-      const rem = s.savings_goal - m.totalSaved;
-      const eta = rem > 0 && m.avgSaved > 0 ? ymLabel(addMonths(m.ym, Math.ceil(rem / m.avgSaved)), true) : null;
-      $("goalSub").textContent = `Goal: ${formatINR(s.savings_goal)}`;
-      $("goalBody").innerHTML = `
-        <div class="budget-header"><span>${formatINR(m.totalSaved)} saved</span><strong>${Math.round(pct)}%</strong></div>
-        <div class="progress-track goal-track"><div class="progress-fill goal-fill" style="width:${pct}%"></div></div>
-        <p class="muted" style="margin:10px 0 0;">${
-          rem <= 0 ? "Goal reached — time to dream bigger!" : eta ? `${formatINR(rem)} to go. At your monthly average you'll get there around <strong>${eta}</strong>.` : `${formatINR(rem)} to go.`
-        }</p>`;
-    } else {
-      $("goalSub").textContent = "You choose the goal in Settings";
-      $("goalBody").innerHTML = `<div class="empty-state">No goal yet — ₹1 lakh, ₹2 lakh, whatever you decide. Set it in Settings.</div>`;
-    }
-
-    const last12 = m.savingsRows.slice(-12);
-    renderSavingsChart(
-      $("savChart"),
-      last12.map((r) => ({ label: ymLabel(r.ym).split(" ")[0], full: ymLabel(r.ym, true), value: r.net })),
-      isSet(s.savings_target) ? s.savings_target : null
-    );
-
-    $("savMonthBody").innerHTML = m.savingsRows.length
-      ? [...m.savingsRows]
-          .reverse()
-          .map((r) => {
-            const tgt = isSet(s.savings_target)
-              ? r.net >= s.savings_target
-                ? `<span class="pill-badge pill-green">Met</span>`
-                : r.ym === m.ym
-                ? `<span class="pill-badge pill-amber">${formatINR(s.savings_target - r.net)} to go</span>`
-                : `<span class="pill-badge pill-red">Missed</span>`
-              : `<span class="muted">—</span>`;
-            return `<tr>
-              <td><strong>${ymLabel(r.ym)}</strong></td>
-              <td class="num">${formatINR(r.deposits)}</td>
-              <td class="num">${r.withdrawals ? formatINR(r.withdrawals) : "—"}</td>
-              <td class="num"><strong style="color:${r.net < 0 ? "var(--red)" : "var(--green)"}">${formatINR(r.net)}</strong></td>
-              <td>${tgt}</td>
-              <td class="num">${formatINR(r.running)}</td>
-            </tr>`;
-          })
-          .join("")
-      : `<tr><td colspan="6"><div class="empty-state">No savings yet. Add what you saved this month.</div></td></tr>`;
-
-    if (!$("savDate").value) $("savDate").value = m.today;
-    const list = $("savEntryList");
-    list.innerHTML = m.savings.length
-      ? m.savings
-          .map((v) =>
-            entryRowHtml({
-              id: v.id, kind: "savings", date: v.date,
-              title: v.kind === "withdraw" ? "Taken out of savings" : "Added to savings",
-              sub: v.notes, amount: v.amount, sign: v.kind === "withdraw" ? "−" : "+", cls: v.kind === "withdraw" ? "neg" : "pos",
-            })
-          )
-          .join("")
-      : `<div class="empty-state">Nothing here yet.</div>`;
-    list.querySelectorAll("[data-del-savings]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const ok = await confirmDialog("Delete savings entry", "Remove this entry? Your savings and bank balance will be recalculated.");
-        if (!ok) return;
-        await api(`/api/savings/${btn.getAttribute("data-del-savings")}`, { method: "DELETE" });
-        toast("Savings entry deleted");
-        await afterMoneyChange();
-        loadSavings();
-      })
-    );
-  }
-
-  async function submitSavings(e) {
-    e.preventDefault();
-    const err = $("savError");
-    err.classList.add("hidden");
-    const amount = Number($("savAmount").value);
-    if (!(amount > 0)) {
-      err.textContent = "Type how much you saved.";
-      err.classList.remove("hidden");
-      return;
-    }
-    try {
-      await api("/api/savings", {
-        method: "POST",
-        body: JSON.stringify({ amount, date: $("savDate").value || todayISO(), kind: state.savKind, notes: $("savNotes").value.trim() }),
-      });
-    } catch (ex) {
-      err.textContent = ex.message;
-      err.classList.remove("hidden");
-      return;
-    }
-    $("savingsForm").reset();
-    $("savDate").value = todayISO();
-    toast(state.savKind === "withdraw" ? `${formatINR(amount)} taken out of savings` : `${formatINR(amount)} added to savings`);
-    await afterMoneyChange();
-    loadSavings();
-  }
-
-  // ------------------------------------------------------------ ALERTS
-  async function loadAlerts() {
-    const m = await refreshMoney();
-    const list = $("alertsNowList");
-    list.innerHTML = m.alerts.length ? m.alerts.map(alertItemHtml).join("") : emptyAlertsHtml();
-    bindInlineGoto(list);
-
-    let log = { items: [], email_ready: false };
-    try {
-      log = await api("/api/alerts/log");
-    } catch (_) {}
-    const s = m.settings;
-    $("emailStatusText").textContent = !s.email_alerts_enabled
-      ? "Email alerts are off. Turn them on in Settings → Email alerts."
-      : state.backendMode !== "api"
-      ? "Email needs the Vercel deployment (Python API). In-app alerts still work."
-      : log.email_ready
-      ? `Emails go to ${s.alert_email}. Each alert is emailed once.`
-      : "Email is on, but SMTP is not set up on Vercel yet (see README).";
-    $("alertLogBody").innerHTML = (log.items || []).length
-      ? log.items
-          .map(
-            (r) => `<tr>
-              <td>${escapeHtml(String(r.created_at || "").slice(0, 10))}</td>
-              <td><strong>${escapeHtml(r.title)}</strong><div class="exp-sub">${escapeHtml(r.message)}</div></td>
-              <td>${r.emailed ? '<span class="pill-badge pill-green">Sent</span>' : '<span class="pill-badge pill-neutral">In app only</span>'}</td>
-            </tr>`
-          )
-          .join("")
-      : `<tr><td colspan="3"><div class="empty-state">No alerts yet.</div></td></tr>`;
   }
 
   // =========================================================================
@@ -1923,6 +1265,13 @@
       searchTimer = setTimeout(loadHistory, 220);
     });
 
+    $("exportCsvBtn").addEventListener("click", () => {
+      triggerExport("csv", getHistoryQueryParams());
+    });
+    $("exportXlsxBtn").addEventListener("click", () => {
+      triggerExport("xlsx", getHistoryQueryParams());
+    });
+
     // Settlements filters
     $("settleYear").addEventListener("change", (e) => {
       state.settleFilter.year = e.target.value;
@@ -1958,12 +1307,12 @@
     // Settings
     $("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const num = (id) => {
-        const raw = $(id).value.trim();
-        if (raw === "") return null;
-        const v = Number(raw);
-        return Number.isFinite(v) ? v : null;
-      };
+      const rawBudget = $("settingBudget").value.trim();
+      const budget = rawBudget === "" ? null : Number(rawBudget);
+      if (budget !== null && !(budget >= 0)) {
+        toast("Budget must be a positive number", "error");
+        return;
+      }
       const selected = Array.from(
         $("settingDefaultMembers").querySelectorAll("[data-default-member]:checked")
       ).map((el) => el.getAttribute("data-default-member"));
@@ -1971,55 +1320,12 @@
         toast("Select at least one default member", "error");
         return;
       }
-      const opening = num("settingOpening");
-      let openingDate = $("settingOpeningDate").value || null;
-      if (opening !== null && !openingDate) openingDate = todayISO();
-      const email = $("settingAlertEmail").value.trim() || null;
-      const emailOn = $("settingEmailOn").checked;
-      if (emailOn && !email) {
-        toast("Type the email address for alerts first", "error");
-        return;
-      }
-      const categoryLimits = {};
-      document.querySelectorAll("[data-cat-limit]").forEach((inp) => {
-        const v = Number(inp.value);
-        if (inp.value.trim() !== "" && v > 0) categoryLimits[inp.getAttribute("data-cat-limit")] = v;
+      await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ monthly_budget: budget, default_shared_among: selected }),
       });
-      try {
-        await api("/api/settings", {
-          method: "PUT",
-          body: JSON.stringify({
-            opening_balance: opening,
-            opening_balance_date: opening === null ? null : openingDate,
-            low_balance_alert: num("settingLowBalance"),
-            monthly_budget: num("settingBudget"),
-            shared_limit: num("settingSharedLimit"),
-            shared_limit_excludes_rent: $("settingExcludeRent").checked,
-            savings_target: num("settingSavingsTarget"),
-            savings_goal: num("settingSavingsGoal"),
-            category_limits: categoryLimits,
-            alert_email: email,
-            email_alerts_enabled: emailOn,
-            default_shared_among: selected,
-          }),
-        });
-      } catch (err) {
-        toast(err.message, "error");
-        return;
-      }
       await loadSettings();
-      await afterMoneyChange();
-      $("settingsSavedText").textContent = `Saved at ${new Date().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
-      toast("Your settings are saved");
-    });
-
-    $("testEmailBtn").addEventListener("click", async () => {
-      try {
-        const res = await api("/api/alerts/test", { method: "POST" });
-        toast(`Test email sent to ${res.to}`);
-      } catch (err) {
-        toast(err.message, "error");
-      }
+      toast("Preferences saved");
     });
 
     $("addCategoryForm").addEventListener("submit", async (e) => {
@@ -2036,84 +1342,263 @@
       }
     });
 
+    $("settingsExportCsv").addEventListener("click", () => {
+      triggerExport("csv");
+    });
+    $("settingsExportXlsx").addEventListener("click", () => {
+      triggerExport("xlsx");
+    });
+
     $("clearDataBtn").addEventListener("click", async () => {
       const ok = await confirmDialog(
-        "Delete all data",
-        "This permanently deletes every expense, settlement, income and savings entry. Your settings stay. Are you sure?"
+        "Clear All Data",
+        "This will permanently delete all recorded expenses, settlements, income and savings. Your settings stay. Are you sure?"
       );
       if (!ok) return;
       await api("/api/data/clear", { method: "POST" });
-      toast("All expenses, income and savings deleted");
+      toast("All expenses, income and savings cleared");
       await Promise.all([refreshBadge(), loadDashboard()]);
     });
 
-    // Money features
-    document.querySelectorAll("[data-open-income]").forEach((b) => b.addEventListener("click", () => switchView("bank")));
-    document.querySelectorAll("[data-open-savings]").forEach((b) => b.addEventListener("click", () => switchView("savings")));
-    $("topAlertsBtn").addEventListener("click", () => switchView("alerts"));
-    $("bnMenuBtn").addEventListener("click", openSidebar);
-    document.querySelectorAll(".bn-item[data-view], .bn-add").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
-    });
-    $("alertModalOk").addEventListener("click", () => $("alertModal").classList.add("hidden"));
-
-    $("openingForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const amount = Number($("openingAmount").value);
-      if ($("openingAmount").value.trim() === "" || !Number.isFinite(amount)) {
-        toast("Type your bank balance", "error");
-        return;
-      }
-      await api("/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({ opening_balance: amount, opening_balance_date: $("openingDate").value || todayISO() }),
-      });
-      toast("Bank balance saved");
-      await loadSettings();
-      await afterMoneyChange();
-      renderMoneyHero();
-    });
-
-    $("incomeAmount").addEventListener("input", updateIncomePreview);
-    $("incomeSaveNow").addEventListener("input", updateIncomePreview);
+    // My Savings
+    $("savMonthPick").addEventListener("change", loadSavings);
     $("incomeForm").addEventListener("submit", submitIncome);
-
-    $("savKindSeg").querySelectorAll("[data-kind]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.savKind = btn.dataset.kind;
-        $("savKindSeg").querySelectorAll("[data-kind]").forEach((b) => b.classList.toggle("active", b === btn));
-      });
-    });
     $("savingsForm").addEventListener("submit", submitSavings);
+    $("savKindSeg").querySelectorAll("[data-kind]").forEach((btn) => btn.addEventListener("click", () => setSavKind(btn.dataset.kind)));
+  }
+
+  // =========================================================================
+  // MY SAVINGS — income, month-wise savings and "does it tally?"
+  // Every number comes from what Kaviya enters. Nothing is filled in for her.
+  // =========================================================================
+  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MONTH_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+  function ymLabel(ym, long = false) {
+    const [y, m] = ym.split("-").map(Number);
+    return `${(long ? MONTH_LONG : MONTH_SHORT)[m - 1]} ${y}`;
+  }
+  function nextYm(ym) {
+    const [y, m] = ym.split("-").map(Number);
+    return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  }
+  function prettyDate(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  }
+  const round2 = (n) => Math.round(n * 100) / 100;
+
+  async function loadSavings() {
+    const pick = $("savMonthPick");
+    if (!pick.value) pick.value = todayISO().slice(0, 7);
+    if (!$("incomeDate").value) $("incomeDate").value = todayISO();
+    if (!$("savDate").value) $("savDate").value = todayISO();
+
+    const [inc, sav, exp] = await Promise.all([api("/api/income"), api("/api/savings"), api("/api/expenses")]);
+    const income = inc.items || [];
+    const savings = sav.items || [];
+    const expenses = exp.items || [];
+
+    // Month-wise totals
+    const months = {};
+    const bucket = (ym) => (months[ym] = months[ym] || { income: 0, spent: 0, saved: 0, withdrawn: 0 });
+    income.forEach((i) => (bucket(i.date.slice(0, 7)).income += Number(i.amount)));
+    expenses.forEach((e) => (bucket(e.date.slice(0, 7)).spent += Number(e.my_share) || 0));
+    savings.forEach((s) => {
+      const b = bucket(s.date.slice(0, 7));
+      if (s.kind === "withdraw") b.withdrawn += Number(s.amount);
+      else b.saved += Number(s.amount);
+    });
+
+    const selected = pick.value;
+    const keys = Object.keys(months).sort();
+    const rows = [];
+    if (keys.length) {
+      let running = 0;
+      for (let ym = keys[0]; ym <= keys[keys.length - 1]; ym = nextYm(ym)) {
+        const b = months[ym] || { income: 0, spent: 0, saved: 0, withdrawn: 0 };
+        const netSaved = b.saved - b.withdrawn;
+        running += netSaved;
+        rows.push({ ym, ...b, netSaved, balance: b.income - b.spent, notSaved: b.income - b.spent - netSaved, running });
+      }
+    }
+    const totalSaved = rows.length ? rows[rows.length - 1].running : 0;
+    $("savTotalAll").textContent = formatINR(round2(totalSaved));
+
+    // Selected month
+    const cur = months[selected] || { income: 0, spent: 0, saved: 0, withdrawn: 0 };
+    const curSaved = cur.saved - cur.withdrawn;
+    const balance = cur.income - cur.spent;
+    const left = balance - curSaved;
+    $("savKpiIncome").textContent = formatINR(round2(cur.income));
+    $("savKpiSpent").textContent = formatINR(round2(cur.spent));
+    $("savKpiBalance").textContent = formatINR(round2(balance));
+    $("savKpiSaved").textContent = formatINR(round2(curSaved));
+    $("savKpiSavedHint").textContent = cur.withdrawn ? `Added ${formatINR(cur.saved)}, took out ${formatINR(cur.withdrawn)}` : "Moved to savings account";
+
+    // Tally
+    $("tallyMonthLabel").textContent = `${ymLabel(selected, true)}: income − spending = balance → savings`;
+    const box = (label, val, cls = "") => `<div class="tally-box"><span>${label}</span><strong class="${cls}">${formatINR(round2(val))}</strong></div>`;
+    let status;
+    if (!cur.income && !cur.spent && !curSaved) {
+      status = `<div class="tally-status tally-empty">No income, spending or savings added for ${ymLabel(selected, true)} yet.</div>`;
+    } else if (!cur.income) {
+      status = `<div class="tally-status tally-empty">Add this month's income to see if it tallies.</div>`;
+    } else if (Math.abs(left) < 0.5) {
+      status = `<div class="tally-status tally-ok">✓ Tallied — the whole balance went to savings.</div>`;
+    } else if (left > 0) {
+      status = `<div class="tally-status tally-left">${formatINR(round2(left))} is left in your account (not saved yet).
+        <button type="button" class="btn btn-soft btn-sm" id="tallyFillBtn">Save ${formatINR(round2(left))}</button></div>`;
+    } else {
+      status = `<div class="tally-status tally-over">Spending + savings are ${formatINR(round2(-left))} more than this month's income.</div>`;
+    }
+    $("tallyBody").innerHTML =
+      box("Income", cur.income) +
+      box("− My spending", cur.spent, "amt-neg") +
+      box("= Balance", balance, balance < 0 ? "amt-neg" : "") +
+      box("Saved", curSaved, "amt-pos") +
+      status;
+    const fill = $("tallyFillBtn");
+    if (fill) {
+      fill.addEventListener("click", () => {
+        // Only fills the form — nothing is saved until Kaviya taps "Save to Savings".
+        setSavKind("deposit");
+        $("savAmount").value = round2(left);
+        const today = todayISO();
+        $("savDate").value = today.slice(0, 7) === selected ? today : `${selected}-01`;
+        $("savAmount").focus();
+        $("savingsForm").scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+
+    // Month-wise table
+    $("savMonthBody").innerHTML = rows.length
+      ? [...rows]
+          .reverse()
+          .map(
+            (r) => `<tr class="${r.ym === selected ? "is-selected" : ""}">
+              <td><strong>${ymLabel(r.ym)}</strong></td>
+              <td class="num">${formatINR(round2(r.income))}</td>
+              <td class="num">${formatINR(round2(r.spent))}</td>
+              <td class="num ${r.balance < 0 ? "amt-neg" : ""}">${formatINR(round2(r.balance))}</td>
+              <td class="num amt-pos"><strong>${formatINR(round2(r.netSaved))}</strong></td>
+              <td class="num ${r.notSaved < -0.5 ? "amt-neg" : ""}">${formatINR(round2(r.notSaved))}</td>
+              <td class="num">${formatINR(round2(r.running))}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="7"><div class="empty-state">No months yet. Add your income and savings above.</div></td></tr>`;
+    const sum = (k) => rows.reduce((t, r) => t + r[k], 0);
+    $("savMonthFoot").innerHTML = rows.length
+      ? `<tr><td>Total</td><td class="num">${formatINR(round2(sum("income")))}</td><td class="num">${formatINR(round2(sum("spent")))}</td>
+          <td class="num">${formatINR(round2(sum("balance")))}</td><td class="num amt-pos">${formatINR(round2(sum("netSaved")))}</td>
+          <td class="num">${formatINR(round2(sum("notSaved")))}</td><td class="num">${formatINR(round2(totalSaved))}</td></tr>`
+      : "";
+
+    // Chart (last 12 months)
+    const last = rows.slice(-12);
+    renderSavingsChart(
+      $("savChart"),
+      last.map((r) => ({ label: MONTH_SHORT[Number(r.ym.slice(5, 7)) - 1], full: ymLabel(r.ym, true), value: round2(r.netSaved) }))
+    );
+
+    // Entries for the selected month
+    const entry = (kind, e, title, sign, cls) => `
+      <div class="entry-row">
+        <div class="entry-main"><strong>${escapeHtml(title)}</strong>
+          <div class="entry-sub">${escapeHtml(prettyDate(e.date))}${e.notes ? ` • ${escapeHtml(e.notes)}` : ""}</div></div>
+        <span class="entry-amt ${cls}">${sign}${formatINR(Number(e.amount))}</span>
+        <button class="btn btn-sm btn-red" data-del-${kind}="${e.id}">Delete</button>
+      </div>`;
+    const incMonth = income.filter((i) => i.date.slice(0, 7) === selected);
+    const savMonth = savings.filter((s) => s.date.slice(0, 7) === selected);
+    $("incomeListSub").textContent = `${ymLabel(selected, true)} • ${incMonth.length} entr${incMonth.length === 1 ? "y" : "ies"}`;
+    $("savListSub").textContent = `${ymLabel(selected, true)} • ${savMonth.length} entr${savMonth.length === 1 ? "y" : "ies"}`;
+    $("incomeList").innerHTML = incMonth.length
+      ? incMonth.map((i) => entry("income", i, i.source || "Income", "+", "pos")).join("")
+      : `<div class="empty-state">No income added for this month.</div>`;
+    $("savEntryList").innerHTML = savMonth.length
+      ? savMonth.map((s) => entry("savings", s, s.kind === "withdraw" ? "Taken out of savings" : "Added to savings", s.kind === "withdraw" ? "−" : "+", s.kind === "withdraw" ? "neg" : "pos")).join("")
+      : `<div class="empty-state">No savings added for this month.</div>`;
+
+    document.querySelectorAll("[data-del-income]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!(await confirmDialog("Delete income", "Remove this income entry?"))) return;
+        await api(`/api/income/${b.getAttribute("data-del-income")}`, { method: "DELETE" });
+        toast("Income entry deleted");
+        loadSavings();
+      })
+    );
+    document.querySelectorAll("[data-del-savings]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!(await confirmDialog("Delete savings entry", "Remove this savings entry?"))) return;
+        await api(`/api/savings/${b.getAttribute("data-del-savings")}`, { method: "DELETE" });
+        toast("Savings entry deleted");
+        loadSavings();
+      })
+    );
+  }
+
+  function setSavKind(kind) {
+    state.savKind = kind;
+    $("savKindSeg").querySelectorAll("[data-kind]").forEach((b) => b.classList.toggle("active", b.dataset.kind === kind));
+  }
+
+  function showFormError(id, msg) {
+    $(id).textContent = msg;
+    $(id).classList.toggle("hidden", !msg);
+  }
+
+  async function submitIncome(e) {
+    e.preventDefault();
+    showFormError("incomeError", "");
+    const amount = Number($("incomeAmount").value);
+    const date = $("incomeDate").value;
+    if (!(amount > 0)) return showFormError("incomeError", "Type the amount you received.");
+    if (!date) return showFormError("incomeError", "Pick the date.");
+    try {
+      await api("/api/income", {
+        method: "POST",
+        body: JSON.stringify({ amount, date, source: $("incomeSource").value, notes: $("incomeNotes").value.trim() }),
+      });
+    } catch (err) {
+      return showFormError("incomeError", err.message);
+    }
+    $("incomeAmount").value = "";
+    $("incomeNotes").value = "";
+    $("savMonthPick").value = date.slice(0, 7);
+    toast(`${$("incomeSource").value} of ${formatINR(amount)} added`);
+    loadSavings();
+  }
+
+  async function submitSavings(e) {
+    e.preventDefault();
+    showFormError("savError", "");
+    const amount = Number($("savAmount").value);
+    const date = $("savDate").value;
+    if (!(amount > 0)) return showFormError("savError", "Type how much you saved.");
+    if (!date) return showFormError("savError", "Pick the date.");
+    try {
+      await api("/api/savings", {
+        method: "POST",
+        body: JSON.stringify({ amount, date, kind: state.savKind || "deposit", notes: $("savNotes").value.trim() }),
+      });
+    } catch (err) {
+      return showFormError("savError", err.message);
+    }
+    $("savAmount").value = "";
+    $("savNotes").value = "";
+    $("savMonthPick").value = date.slice(0, 7);
+    toast(state.savKind === "withdraw" ? `${formatINR(amount)} taken out of savings` : `${formatINR(amount)} added to savings`);
+    setSavKind("deposit");
+    loadSavings();
   }
 
   async function init() {
     wireEvents();
-    window.addEventListener("unhandledrejection", (e) => {
-      const msg = e.reason && e.reason.message ? e.reason.message : "Something went wrong";
-      toast(msg, "error");
-    });
     await detectBackendMode();
-    if (state.backendMode === "supabase" && window.SupabaseExpenseStore && !window.SupabaseExpenseStore.isConfigured()) {
-      showConnectionNotice(
-        "Connect your database first",
-        "Open static/config.js and paste your Supabase Project URL and publishable key, or deploy on Vercel with SUPABASE_URL and SUPABASE_KEY set. See README.md."
-      );
-      return;
-    }
-    try {
-      await loadSettings();
-      await Promise.all([loadDashboard(), refreshBadge()]);
-      await notifyAlerts();
-    } catch (err) {
-      showConnectionNotice("Couldn't load your data", err.message);
-    }
-  }
-
-  function showConnectionNotice(title, message) {
-    const el = $("connectionNotice");
-    el.innerHTML = `<strong>${escapeHtml(title)}</strong><p class="muted" style="margin:4px 0 0;">${escapeHtml(message)}</p>`;
-    el.classList.remove("hidden");
+    await loadSettings();
+    await Promise.all([loadDashboard(), refreshBadge()]);
   }
 
   document.addEventListener("DOMContentLoaded", init);

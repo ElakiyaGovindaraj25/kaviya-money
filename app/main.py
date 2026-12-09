@@ -6,20 +6,19 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import notifier, repository
+from . import repository
 from .database import init_db
 from .models import (
-    PRIMARY_USER,
-    AlertNotify,
     CategoryCreate,
     ExpenseCreate,
     ExpenseUpdate,
-    IncomeCreate,
-    SavingsCreate,
     SettlementAction,
     SettingsUpdate,
+    IncomeCreate,
+    SavingsCreate,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -32,12 +31,12 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Kaviya's Money Tracker", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="My Expense Tracker", version="1.0.0", lifespan=lifespan)
 
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "app": "Kaviya's Money Tracker", "user": PRIMARY_USER}
+    return {"status": "ok", "app": "My Expense Tracker", "user": "Kaviya"}
 
 
 @app.get("/api/dashboard")
@@ -168,7 +167,62 @@ def api_delete_category(category_id: int):
     return {"deleted": True}
 
 
-# ---------------------------------------------------------------- income
+
+@app.post("/api/data/clear")
+def api_clear_data():
+    repository.clear_all_data()
+    return {"status": "cleared"}
+
+
+@app.get("/api/export/csv")
+def api_export_csv(
+    year: Optional[str] = Query(default=None),
+    month: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    paid_by: Optional[str] = Query(default=None),
+    expense_type: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
+):
+    content = repository.export_expenses_csv(
+        year=year,
+        month=month,
+        category=category,
+        paid_by=paid_by,
+        expense_type=expense_type,
+        search=search,
+    )
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="kaviya_expenses.csv"'},
+    )
+
+
+@app.get("/api/export/xlsx")
+def api_export_xlsx(
+    year: Optional[str] = Query(default=None),
+    month: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    paid_by: Optional[str] = Query(default=None),
+    expense_type: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
+):
+    content = repository.export_expenses_xlsx(
+        year=year,
+        month=month,
+        category=category,
+        paid_by=paid_by,
+        expense_type=expense_type,
+        search=search,
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="kaviya_expenses.xlsx"'},
+    )
+
+
+# ---------------------------------------------------------------- savings
 @app.get("/api/income")
 def api_list_income(year: Optional[str] = None, month: Optional[str] = None):
     return {"items": repository.list_income(year=year, month=month)}
@@ -186,7 +240,6 @@ def api_delete_income(income_id: int):
     return {"deleted": True, "id": income_id}
 
 
-# ---------------------------------------------------------------- savings
 @app.get("/api/savings")
 def api_list_savings(year: Optional[str] = None, month: Optional[str] = None):
     return {"items": repository.list_savings(year=year, month=month)}
@@ -202,55 +255,6 @@ def api_delete_savings(savings_id: int):
     if not repository.delete_savings(savings_id):
         raise HTTPException(status_code=404, detail="Savings entry not found")
     return {"deleted": True, "id": savings_id}
-
-
-# ---------------------------------------------------------------- alerts
-@app.get("/api/alerts/log")
-def api_alert_log():
-    return {"items": repository.list_alert_log(), "email_ready": notifier.smtp_configured()}
-
-
-@app.post("/api/alerts/notify")
-def api_alert_notify(alert: AlertNotify):
-    """Called by the app when an alert appears. Emails it once (if Kaviya turned email on)."""
-    existing = repository.get_alert_log(alert.key)
-    if existing and existing.get("emailed"):
-        return {"sent": False, "already_sent": True}
-
-    settings = repository.get_settings()
-    if not settings.get("email_alerts_enabled") or not settings.get("alert_email"):
-        if not existing:
-            repository.save_alert_log(alert, emailed=False)
-        return {"sent": False, "reason": "Email alerts are off in Settings."}
-
-    sent, error = notifier.send_alert_email(
-        settings["alert_email"], alert.level, alert.title, alert.message
-    )
-    repository.save_alert_log(alert, emailed=sent)
-    return {"sent": sent, "error": error}
-
-
-@app.post("/api/alerts/test")
-def api_alert_test():
-    settings = repository.get_settings()
-    to_addr = settings.get("alert_email")
-    if not to_addr:
-        raise HTTPException(status_code=422, detail="Save your alert email in Settings first.")
-    sent, error = notifier.send_alert_email(
-        to_addr,
-        "good",
-        "Test alert — email is working",
-        "You will get an email like this when a limit is close, crossed, or your bank balance is low.",
-    )
-    if not sent:
-        raise HTTPException(status_code=502, detail=error or "Email could not be sent.")
-    return {"sent": True, "to": to_addr}
-
-
-@app.post("/api/data/clear")
-def api_clear_data():
-    repository.clear_all_data()
-    return {"status": "cleared"}
 
 
 if STATIC_DIR.is_dir():

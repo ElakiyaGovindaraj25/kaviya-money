@@ -1,7 +1,7 @@
 {
-  "name": "Kaviya's Money Tracker",
-  "short_name": "Kaviya Money",
-  "description": "Kaviya's bank balance, expenses, savings and limit alerts",
+  "name": "My Expense Tracker — Kaviya",
+  "short_name": "My Expenses",
+  "description": "Kaviya's expenses, shared bills and savings",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

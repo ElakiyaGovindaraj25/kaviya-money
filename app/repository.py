@@ -1,27 +1,32 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import sqlite3
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
 from . import supabase_backend
 from .calculations import compute_expense_breakdown
 from .database import get_connection
 from .models import (
+    DEFAULT_CATEGORIES,
     HOUSE_MEMBERS,
     PRIMARY_USER,
-    AlertNotify,
     CategoryCreate,
     ExpenseCreate,
     ExpenseUpdate,
-    IncomeCreate,
-    SavingsCreate,
     SettlementAction,
     SettingsUpdate,
+    IncomeCreate,
+    SavingsCreate,
 )
-from .settings_store import parse_settings, updates_to_rows
 
 MONTH_NAMES = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -31,6 +36,15 @@ MONTH_NAMES = [
 
 def _use_supabase() -> bool:
     return not bool(os.environ.get("MY_EXPENSE_DB_PATH"))
+
+
+def _budget_or_none(raw: Any) -> Optional[float]:
+    """The monthly budget is optional. Missing, empty or 0 means not set."""
+    try:
+        val = round(float(raw), 2)
+    except (TypeError, ValueError):
+        return None
+    return val if val > 0 else None
 
 
 def _now_iso() -> str:
@@ -663,9 +677,8 @@ def get_dashboard_summary(year: Optional[str] = None, month: Optional[str] = Non
         budget_row = conn.execute(
             "SELECT value FROM settings WHERE key = 'monthly_budget'"
         ).fetchone()
-        monthly_budget = parse_settings(
-            {"monthly_budget": budget_row["value"]} if budget_row else {}, []
-        )["monthly_budget"]
+        # No default budget: until Kaviya sets one, it stays empty (None).
+        monthly_budget = _budget_or_none(budget_row["value"] if budget_row else None)
 
         categories_sorted = [
             {
@@ -886,10 +899,18 @@ def get_settings() -> Dict[str, Any]:
         ).fetchall()
         settings_rows = conn.execute("SELECT key, value FROM settings").fetchall()
         settings_map = {r["key"]: r["value"] for r in settings_rows}
-        return parse_settings(
-            settings_map,
-            [{"id": c["id"], "name": c["name"], "is_default": bool(c["is_default"])} for c in cats],
-        )
+        return {
+            "primary_user": PRIMARY_USER,
+            "members": HOUSE_MEMBERS,
+            "monthly_budget": _budget_or_none(settings_map.get("monthly_budget")),
+            "default_shared_among": json.loads(
+                settings_map.get("default_shared_among", json.dumps(HOUSE_MEMBERS))
+            ),
+            "categories": [
+                {"id": c["id"], "name": c["name"], "is_default": bool(c["is_default"])}
+                for c in cats
+            ],
+        }
     finally:
         conn.close()
 
@@ -897,13 +918,22 @@ def get_settings() -> Dict[str, Any]:
 def update_settings(payload: SettingsUpdate) -> Dict[str, Any]:
     if _use_supabase():
         return supabase_backend.update_settings(payload)
-    upserts, deletes = updates_to_rows(payload)
     conn = get_connection()
     try:
-        for key, val in upserts:
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, val))
-        for key in deletes:
-            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        if "monthly_budget" in payload.model_fields_set:
+            if payload.monthly_budget:
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('monthly_budget', ?)",
+                    (str(round(payload.monthly_budget, 2)),),
+                )
+            else:
+                # Empty or 0 means "no budget" — remove it.
+                conn.execute("DELETE FROM settings WHERE key = 'monthly_budget'")
+        if payload.default_shared_among is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('default_shared_among', ?)",
+                (json.dumps(payload.default_shared_among),),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -958,10 +988,190 @@ def clear_all_data() -> None:
         conn.execute("DELETE FROM expenses")
         conn.execute("DELETE FROM income")
         conn.execute("DELETE FROM savings")
-        conn.execute("DELETE FROM alert_log")
         conn.commit()
     finally:
         conn.close()
+
+
+def export_expenses_csv(
+    *,
+    year: Optional[str] = None,
+    month: Optional[str] = None,
+    category: Optional[str] = None,
+    paid_by: Optional[str] = None,
+    expense_type: Optional[str] = None,
+    search: Optional[str] = None,
+) -> bytes:
+    expenses = list_expenses(
+        year=year,
+        month=month,
+        category=category,
+        paid_by=paid_by,
+        expense_type=expense_type,
+        search=search,
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Date",
+            "Expense Name",
+            "Category",
+            "Expense Type",
+            "Total Bill (INR)",
+            "Paid By",
+            "Split Type",
+            "Shared Among",
+            "My Share (INR)",
+            "My Payment Status",
+            "Notes",
+        ]
+    )
+    total_share = 0.0
+    for exp in expenses:
+        total_share += exp["my_share"]
+        writer.writerow(
+            [
+                exp["date"],
+                exp["name"],
+                exp["category"],
+                "Shared Expense" if exp["expense_type"] == "shared" else "Personal Expense",
+                f"{exp['total_amount']:.2f}",
+                exp["paid_by"],
+                exp["split_type"].replace("_", " ").title(),
+                ", ".join(exp["shared_among"]),
+                f"{exp['my_share']:.2f}",
+                exp["my_payment_status"],
+                exp["notes"],
+            ]
+        )
+    writer.writerow(["", "", "", "", "", "", "", "TOTAL MY SPENDING", f"{total_share:.2f}", "", ""])
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def export_expenses_xlsx(
+    *,
+    year: Optional[str] = None,
+    month: Optional[str] = None,
+    category: Optional[str] = None,
+    paid_by: Optional[str] = None,
+    expense_type: Optional[str] = None,
+    search: Optional[str] = None,
+) -> bytes:
+    expenses = list_expenses(
+        year=year,
+        month=month,
+        category=category,
+        paid_by=paid_by,
+        expense_type=expense_type,
+        search=search,
+    )
+    settlements_data = list_settlements(year=year, month=month)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "My Expense History"
+
+    header_fill = PatternFill(start_color="6366F1", end_color="6366F1", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    total_fill = PatternFill(start_color="EEF2FF", end_color="EEF2FF", fill_type="solid")
+    bold_font = Font(bold=True)
+    inr_format = "₹#,##0.00"
+
+    headers = [
+        "Date",
+        "Expense Name",
+        "Category",
+        "Expense Type",
+        "Total Bill (₹)",
+        "Paid By",
+        "Split Type",
+        "Shared Among",
+        "My Share (₹)",
+        "My Payment Status",
+        "Notes",
+    ]
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center" if col_idx in (1, 5, 9) else "left")
+
+    total_share = 0.0
+    for exp in expenses:
+        total_share += exp["my_share"]
+        ws.append(
+            [
+                exp["date"],
+                exp["name"],
+                exp["category"],
+                "Shared Expense" if exp["expense_type"] == "shared" else "Personal Expense",
+                exp["total_amount"],
+                exp["paid_by"],
+                exp["split_type"].replace("_", " ").title(),
+                ", ".join(exp["shared_among"]),
+                exp["my_share"],
+                exp["my_payment_status"],
+                exp["notes"],
+            ]
+        )
+        row_idx = ws.max_row
+        ws.cell(row=row_idx, column=5).number_format = inr_format
+        ws.cell(row=row_idx, column=9).number_format = inr_format
+
+    total_row_idx = ws.max_row + 1
+    ws.cell(row=total_row_idx, column=8, value="Total My Spending").font = bold_font
+    total_cell = ws.cell(row=total_row_idx, column=9, value=round(total_share, 2))
+    total_cell.font = bold_font
+    total_cell.number_format = inr_format
+    for col_idx in range(1, len(headers) + 1):
+        ws.cell(row=total_row_idx, column=col_idx).fill = total_fill
+
+    for col_idx, col in enumerate(ws.columns, start=1):
+        max_len = max((len(str(cell.value or "")) for cell in col), default=10)
+        ws.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 12), 36)
+
+    # Sheet 2: My Settlements
+    ws2 = wb.create_sheet("My Settlements")
+    s_headers = [
+        "Expense Date",
+        "Expense Name",
+        "Category",
+        "Type",
+        "Friend",
+        "Amount (₹)",
+        "Status",
+        "Payment Date",
+    ]
+    ws2.append(s_headers)
+    for col_idx in range(1, len(s_headers) + 1):
+        cell = ws2.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+
+    for item in settlements_data["items"]:
+        ws2.append(
+            [
+                item["expense_date"],
+                item["expense_name"],
+                item["expense_category"],
+                "I Need to Pay" if item["direction"] == "payable" else "Owes Me",
+                item["other_member"],
+                item["amount"],
+                item["status"].title(),
+                item["payment_date"] or "-",
+            ]
+        )
+        ws2.cell(row=ws2.max_row, column=6).number_format = inr_format
+
+    for col_idx, col in enumerate(ws2.columns, start=1):
+        max_len = max((len(str(cell.value or "")) for cell in col), default=10)
+        ws2.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 12), 34)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
 
 
 # =========================================================================
@@ -1072,54 +1282,5 @@ def delete_savings(savings_id: int) -> bool:
         cur = conn.execute("DELETE FROM savings WHERE id = ?", (savings_id,))
         conn.commit()
         return cur.rowcount > 0
-    finally:
-        conn.close()
-
-
-# =========================================================================
-# ALERT LOG (so each alert is emailed at most once)
-# =========================================================================
-def get_alert_log(key: str) -> Optional[Dict[str, Any]]:
-    if _use_supabase():
-        return supabase_backend.get_alert_log(key)
-    conn = get_connection()
-    try:
-        row = conn.execute("SELECT * FROM alert_log WHERE key = ?", (key,)).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def save_alert_log(alert: AlertNotify, emailed: bool) -> None:
-    if _use_supabase():
-        supabase_backend.save_alert_log(alert, emailed)
-        return
-    conn = get_connection()
-    try:
-        conn.execute(
-            """
-            INSERT INTO alert_log (key, level, title, message, emailed, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET emailed = excluded.emailed
-            """,
-            (alert.key, alert.level, alert.title, alert.message, 1 if emailed else 0, _now_iso()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def list_alert_log(limit: int = 50) -> List[Dict[str, Any]]:
-    if _use_supabase():
-        return supabase_backend.list_alert_log(limit)
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            "SELECT * FROM alert_log ORDER BY created_at DESC LIMIT ?", (limit,)
-        ).fetchall()
-        return [
-            {**dict(r), "emailed": bool(r["emailed"])}
-            for r in rows
-        ]
     finally:
         conn.close()

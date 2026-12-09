@@ -32,9 +32,12 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def init_db(db_path: Path | None = None) -> None:
-    """Create tables for local (SQLite) mode. No sample data and no money
-    defaults are inserted: Kaviya sets every amount herself in the app."""
+def init_db(db_path: Path | None = None, seed: bool = False) -> None:
+    """Create tables for local (SQLite) mode.
+
+    No sample data and no money defaults are inserted (the `seed` argument is kept
+    only for compatibility and is ignored): Kaviya enters every amount herself.
+    """
     conn = get_connection(db_path)
     try:
         conn.executescript(
@@ -95,15 +98,6 @@ def init_db(db_path: Path | None = None) -> None:
                 date TEXT NOT NULL,
                 kind TEXT NOT NULL CHECK (kind IN ('deposit', 'withdraw')),
                 notes TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS alert_log (
-                key TEXT PRIMARY KEY,
-                level TEXT NOT NULL,
-                title TEXT NOT NULL,
-                message TEXT NOT NULL,
-                emailed INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 

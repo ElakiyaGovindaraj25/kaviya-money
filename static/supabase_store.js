@@ -1,12 +1,31 @@
 (() => {
-  // Kaviya's own Supabase project — fill these in static/config.js (never use someone else's project).
+  // Kaviya's own Supabase project (static/config.js). Only used when the Python API is not available.
   const CONFIG = window.APP_CONFIG || {};
   const SUPABASE_URL = String(CONFIG.SUPABASE_URL || "").replace(/\/$/, "");
   const SUPABASE_KEY = String(CONFIG.SUPABASE_KEY || "");
 
   const PRIMARY_USER = "Kaviya";
   const HOUSE_MEMBERS = ["Kaviya", "Elakiya", "Vaishali", "Swathi"];
-  const MONEY_KEYS = ["monthly_budget", "shared_limit", "savings_target", "savings_goal", "low_balance_alert", "opening_balance"];
+
+  // Monthly budget is optional: missing, empty or 0 means "not set".
+  function budgetOrNull(raw) {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+  }
+
+  function dateRange(params) {
+    const y = params.get("year");
+    const m = params.get("month");
+    if (y && y !== "all" && m && m !== "all") {
+      const yi = Number(y);
+      const mi = Number(m);
+      const ny = mi === 12 ? yi + 1 : yi;
+      const nm = mi === 12 ? 1 : mi + 1;
+      return `&date=gte.${yi}-${String(mi).padStart(2, "0")}-01&date=lt.${ny}-${String(nm).padStart(2, "0")}-01`;
+    }
+    if (y && y !== "all") return `&date=gte.${y}-01-01&date=lt.${Number(y) + 1}-01-01`;
+    return "";
+  }
   const DEFAULT_CATEGORIES = [
     "Rent",
     "Groceries",
@@ -34,7 +53,7 @@
 
   async function sbFetch(path, options = {}) {
     if (!SUPABASE_URL || !SUPABASE_KEY) {
-      throw new Error("Supabase is not connected yet. Add your project URL and key in static/config.js.");
+      throw new Error("Supabase is not connected yet. Add your project URL and publishable key in static/config.js.");
     }
     const headers = {
       apikey: SUPABASE_KEY,
@@ -237,46 +256,61 @@
     });
   }
 
-  function parseSettings(rows, categories) {
-    const map = Object.fromEntries((rows || []).map((r) => [r.key, r.value]));
-    const parse = (v, fb) => {
-      if (v === undefined || v === null || v === "") return fb;
-      try {
-        return JSON.parse(v);
-      } catch (_) {
-        return v;
-      }
-    };
-    const out = {
-      primary_user: PRIMARY_USER,
-      members: HOUSE_MEMBERS,
-      default_shared_among: parse(map.default_shared_among, [...HOUSE_MEMBERS]),
-      category_limits: parse(map.category_limits, {}) || {},
-      shared_limit_excludes_rent: !!parse(map.shared_limit_excludes_rent, false),
-      email_alerts_enabled: !!parse(map.email_alerts_enabled, false),
-      opening_balance_date: parse(map.opening_balance_date, null),
-      alert_email: parse(map.alert_email, null),
-      categories: categories || [],
-    };
-    MONEY_KEYS.forEach((k) => {
-      const v = parse(map[k], null);
-      out[k] = v === null || v === "" || isNaN(Number(v)) ? null : Math.round(Number(v) * 100) / 100;
-    });
-    return out;
+  function triggerDownload(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function dateRange(params) {
-    const y = params.get("year");
-    const m = params.get("month");
-    if (y && y !== "all" && m && m !== "all") {
-      const yi = Number(y);
-      const mi = Number(m);
-      const ny = mi === 12 ? yi + 1 : yi;
-      const nm = mi === 12 ? 1 : mi + 1;
-      return `&date=gte.${yi}-${String(mi).padStart(2, "0")}-01&date=lt.${ny}-${String(nm).padStart(2, "0")}-01`;
-    }
-    if (y && y !== "all") return `&date=gte.${y}-01-01&date=lt.${Number(y) + 1}-01-01`;
-    return "";
+  async function exportCsv(params) {
+    const { expenses } = await fetchAllCore();
+    const items = filterExpenses(expenses, params);
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      ["Date", "Expense Name", "Category", "Expense Type", "Total Bill (INR)", "Paid By", "Split Type", "Shared Among", "My Share (INR)", "My Payment Status", "Notes"].map(esc).join(","),
+    ];
+    let total = 0;
+    items.forEach((e) => {
+      total += e.my_share;
+      rows.push(
+        [
+          e.date,
+          e.name,
+          e.category,
+          e.expense_type === "shared" ? "Shared Expense" : "Personal Expense",
+          e.total_amount.toFixed(2),
+          e.paid_by,
+          e.split_type.replace("_", " "),
+          e.shared_among.join(", "),
+          e.my_share.toFixed(2),
+          e.my_payment_status,
+          e.notes,
+        ].map(esc).join(",")
+      );
+    });
+    rows.push(["", "", "", "", "", "", "", "TOTAL MY SPENDING", total.toFixed(2), "", ""].map(esc).join(","));
+    triggerDownload("kaviya_expenses.csv", "\uFEFF" + rows.join("\r\n"), "text/csv;charset=utf-8");
+  }
+
+  async function exportExcel(params) {
+    const { expenses } = await fetchAllCore();
+    const items = filterExpenses(expenses, params);
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    let total = 0;
+    const bodyRows = items
+      .map((e) => {
+        total += e.my_share;
+        return `<tr><td>${esc(e.date)}</td><td>${esc(e.name)}</td><td>${esc(e.category)}</td><td>${e.expense_type === "shared" ? "Shared Expense" : "Personal Expense"}</td><td>${e.total_amount.toFixed(2)}</td><td>${esc(e.paid_by)}</td><td>${esc(e.shared_among.join(", "))}</td><td>${e.my_share.toFixed(2)}</td><td>${esc(e.my_payment_status)}</td></tr>`;
+      })
+      .join("");
+    const html = `<html><head><meta charset="UTF-8"></head><body><table border="1"><thead><tr><th>Date</th><th>Expense Name</th><th>Category</th><th>Type</th><th>Total Bill (INR)</th><th>Paid By</th><th>Shared Among</th><th>My Share (INR)</th><th>My Payment Status</th></tr></thead><tbody>${bodyRows}<tr><td colspan="7"><b>Total My Spending</b></td><td><b>${total.toFixed(2)}</b></td><td></td></tr></tbody></table></body></html>`;
+    triggerDownload("kaviya_expenses.xls", html, "application/vnd.ms-excel;charset=utf-8");
   }
 
   async function request(url, options = {}) {
@@ -343,7 +377,8 @@
           percentage: totalSpending > 0 ? Math.round((amount / totalSpending) * 1000) / 10 : 0,
         }));
 
-      const monthly_budget = parseSettings(settingsRows, []).monthly_budget;
+      const budgetRow = (settingsRows || []).find((r) => r.key === "monthly_budget");
+      const monthly_budget = budgetRow ? budgetOrNull(budgetRow.value) : null;
 
       return {
         filter: { year: selYear, month: selMonth },
@@ -648,30 +683,55 @@
         sbFetch("settings?select=*"),
         sbFetch("categories?select=*&order=is_default.desc,name.asc"),
       ]);
-      return parseSettings(settingsRows, categories);
+      const map = Object.fromEntries((settingsRows || []).map((r) => [r.key, r.value]));
+      return {
+        primary_user: PRIMARY_USER,
+        members: HOUSE_MEMBERS,
+        monthly_budget: budgetOrNull(map.monthly_budget),
+        default_shared_among: map.default_shared_among ? JSON.parse(map.default_shared_among) : [...HOUSE_MEMBERS],
+        categories: categories || [],
+      };
     }
 
     if (path === "/api/settings" && method === "PUT") {
-      const upserts = [];
-      const deletes = [];
-      Object.entries(body || {}).forEach(([key, val]) => {
-        if (val === null || val === undefined || val === "") {
-          if (key !== "default_shared_among") deletes.push(key);
+      const rows = [];
+      if (body.monthly_budget !== undefined) {
+        if (budgetOrNull(body.monthly_budget) === null) {
+          await sbFetch("settings?key=eq.monthly_budget", { method: "DELETE" });
         } else {
-          upserts.push({ key, value: JSON.stringify(val) });
+          rows.push({ key: "monthly_budget", value: String(body.monthly_budget) });
         }
-      });
-      if (upserts.length) {
+      }
+      if (body.default_shared_among) {
+        rows.push({ key: "default_shared_among", value: JSON.stringify(body.default_shared_among) });
+      }
+      if (rows.length) {
         await sbFetch("settings?on_conflict=key", {
           method: "POST",
           headers: { Prefer: "resolution=merge-duplicates" },
-          body: JSON.stringify(upserts),
+          body: JSON.stringify(rows),
         });
       }
-      for (const key of deletes) {
-        await sbFetch(`settings?key=eq.${encodeURIComponent(key)}`, { method: "DELETE" });
-      }
       return request("/api/settings", { method: "GET" });
+    }
+
+    if (path === "/api/categories" && method === "POST") {
+      const existing = await sbFetch(`categories?name=ilike.${encodeURIComponent(body.name)}&select=id`);
+      if (existing && existing.length) {
+        throw new Error(`Category '${body.name}' already exists.`);
+      }
+      const [created] = await sbFetch("categories", {
+        method: "POST",
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify({ name: body.name, is_default: false }),
+      });
+      return created;
+    }
+
+    if (path.startsWith("/api/categories/") && method === "DELETE") {
+      const id = Number(path.split("/").pop());
+      await sbFetch(`categories?id=eq.${id}&is_default=eq.false`, { method: "DELETE" });
+      return { deleted: true };
     }
 
     if (path === "/api/income" && method === "GET") {
@@ -724,55 +784,16 @@
       return { deleted: true, id };
     }
 
-    if (path === "/api/alerts/log" && method === "GET") {
-      const rows = await sbFetch("alert_log?select=*&order=created_at.desc&limit=50");
-      return { items: rows || [], email_ready: false };
-    }
-
-    if (path === "/api/alerts/notify" && method === "POST") {
-      // Static hosting (GitHub Pages) has no server to send email: keep an in-app record only.
-      await sbFetch("alert_log?on_conflict=key", {
-        method: "POST",
-        headers: { Prefer: "resolution=ignore-duplicates" },
-        body: JSON.stringify({ key: body.key, level: body.level, title: body.title, message: body.message, emailed: false }),
-      });
-      return { sent: false, reason: "Email alerts need the Vercel backend (api/index.py)." };
-    }
-
-    if (path === "/api/alerts/test" && method === "POST") {
-      throw new Error("Email needs the Vercel deployment with SMTP settings. In-app alerts still work here.");
-    }
-
-    if (path === "/api/categories" && method === "POST") {
-      const existing = await sbFetch(`categories?name=ilike.${encodeURIComponent(body.name)}&select=id`);
-      if (existing && existing.length) {
-        throw new Error(`Category '${body.name}' already exists.`);
-      }
-      const [created] = await sbFetch("categories", {
-        method: "POST",
-        headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ name: body.name, is_default: false }),
-      });
-      return created;
-    }
-
-    if (path.startsWith("/api/categories/") && method === "DELETE") {
-      const id = Number(path.split("/").pop());
-      await sbFetch(`categories?id=eq.${id}&is_default=eq.false`, { method: "DELETE" });
-      return { deleted: true };
-    }
-
     if (path === "/api/data/clear" && method === "POST") {
       await sbFetch("expenses?id=gt.0", { method: "DELETE" });
       await sbFetch("income?id=gt.0", { method: "DELETE" });
       await sbFetch("savings?id=gt.0", { method: "DELETE" });
-      await sbFetch("alert_log?key=neq.__none__", { method: "DELETE" });
       return { status: "cleared" };
     }
 
     throw new Error(`Unsupported route: ${method} ${path}`);
   }
 
-  window.SupabaseExpenseStore = { request, isConfigured: () => !!(SUPABASE_URL && SUPABASE_KEY) };
+  window.SupabaseExpenseStore = { request, exportCsv, exportExcel };
 })();
 

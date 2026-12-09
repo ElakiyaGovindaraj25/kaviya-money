@@ -3,16 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#fff8fb" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Kaviya Money" />
+  <meta name="apple-mobile-web-app-title" content="My Expenses" />
   <meta name="format-detection" content="telephone=no" />
-  <title>Kaviya's Money Tracker</title>
+  <title>My Expense Tracker — Kaviya's Personal Finance</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -54,17 +51,6 @@
           <span>Add Expense</span>
         </button>
 
-        <button class="nav-item" data-view="bank">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 10l9-6 9 6"></path>
-              <path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"></path>
-              <path d="M3 20h18"></path>
-            </svg>
-          </span>
-          <span>Bank &amp; Income</span>
-        </button>
-
         <button class="nav-item" data-view="savings">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -73,17 +59,6 @@
             </svg>
           </span>
           <span>My Savings</span>
-        </button>
-
-        <button class="nav-item" data-view="alerts">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"></path>
-              <path d="M13.7 20a2 2 0 0 1-3.4 0"></path>
-            </svg>
-          </span>
-          <span>Alerts</span>
-          <span id="alertsBadge" class="nav-badge hidden">0</span>
         </button>
 
         <button class="nav-item" data-view="history">
@@ -132,14 +107,14 @@
 
       <div class="sidebar-footer">
         <div class="user-card">
-          <div class="user-avatar">K</div>
+          <div class="user-avatar">S</div>
           <div>
             <div class="user-name">Kaviya</div>
             <div class="user-role">Primary User • Rental House</div>
           </div>
         </div>
         <div class="privacy-note">
-          Showing only Kaviya's own shares, spending, savings and settlements.
+          Showing only Kaviya's personal shares, spending, and settlements.
         </div>
       </div>
     </aside>
@@ -151,87 +126,18 @@
           <button id="openSidebarBtn" class="icon-btn mobile-only" aria-label="Open menu">☰</button>
           <div>
             <h1 id="pageTitle" class="page-title">Dashboard</h1>
-            <p id="pageSubtitle" class="page-subtitle">Kaviya's money, limits and savings at a glance</p>
+            <p id="pageSubtitle" class="page-subtitle">Kaviya's monthly personal &amp; shared expense overview</p>
           </div>
         </div>
         <div class="topbar-actions">
           <span class="pill-badge pill-purple">✨ Kaviya's Space</span>
-          <button class="icon-btn bell-btn" id="topAlertsBtn" aria-label="Open alerts">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"></path><path d="M13.7 20a2 2 0 0 1-3.4 0"></path></svg>
-            <span id="topAlertsCount" class="bell-count hidden">0</span>
-          </button>
-          <button class="btn btn-primary desktop-only" id="quickAddBtn">+ Add Expense</button>
+          <button class="btn btn-primary" id="quickAddBtn">+ Add Expense</button>
         </div>
       </header>
 
       <main class="content-area">
         <!-- VIEW 1: DASHBOARD -->
         <section id="view-dashboard" class="view active">
-          <div id="connectionNotice" class="card notice-card hidden"></div>
-
-          <section class="money-hero" id="moneyHero">
-            <div class="money-hero-main">
-              <div class="kpi-label">Available in bank account</div>
-              <div class="money-hero-value" id="heroBalance">—</div>
-              <div class="kpi-hint" id="heroBalanceHint">Enter your bank balance to start.</div>
-            </div>
-            <div class="money-hero-stats">
-              <div><span>Income this month</span><strong id="heroIncome">₹0</strong></div>
-              <div><span>Saved this month</span><strong id="heroSaved">₹0</strong></div>
-              <div><span>My spending this month</span><strong id="heroSpent">₹0</strong></div>
-            </div>
-            <div class="money-hero-safe" id="heroSafe"></div>
-          </section>
-
-          <section class="card onboarding-card hidden" id="onboardingCard">
-            <div class="card-header">
-              <div>
-                <h2>Step 1 · How much is in your bank account now?</h2>
-                <p class="muted">Enter today's balance once. After that, salary, savings and expenses keep it up to date.</p>
-              </div>
-            </div>
-            <form id="openingForm" class="inline-form wrap-form">
-              <div class="field">
-                <label for="openingAmount">Bank balance (₹)</label>
-                <input id="openingAmount" type="number" inputmode="decimal" step="0.01" class="input" placeholder="Type your balance" required />
-              </div>
-              <div class="field">
-                <label for="openingDate">As on</label>
-                <input id="openingDate" type="date" class="input" required />
-              </div>
-              <button type="submit" class="btn btn-primary">Save balance</button>
-            </form>
-          </section>
-
-          <div class="quick-actions">
-            <button class="qa-btn" data-open-income><span class="qa-icon qa-blue">₹</span>Add salary / income</button>
-            <button class="qa-btn" data-goto="add-expense"><span class="qa-icon qa-pink">−</span>Add expense</button>
-            <button class="qa-btn" data-open-savings><span class="qa-icon qa-green">+</span>Move to savings</button>
-            <button class="qa-btn" data-goto="settings"><span class="qa-icon qa-purple">⚙</span>My limits</button>
-          </div>
-
-          <section class="card" id="dashAlertsCard">
-            <div class="card-header">
-              <div>
-                <h2>Alerts for this month</h2>
-                <p class="muted" id="dashAlertsSub">Based on the limits you set</p>
-              </div>
-              <button class="btn btn-ghost btn-sm" data-goto="alerts">All alerts →</button>
-            </div>
-            <div id="dashAlertsList" class="alert-list"></div>
-          </section>
-
-          <section class="card coach-card">
-            <div class="card-header">
-              <div>
-                <h2>Savings coach</h2>
-                <p class="muted">Built from your own numbers this month</p>
-              </div>
-              <button class="btn btn-ghost btn-sm" data-goto="savings">My savings →</button>
-            </div>
-            <div id="coachList" class="coach-list"></div>
-          </section>
-
           <div class="filter-bar card">
             <div class="filter-group">
               <label for="dashYear">Year</label>
@@ -416,6 +322,10 @@
               <div>
                 <h2>Expense History</h2>
                 <p class="muted" id="histSummaryText">Loading expenses...</p>
+              </div>
+              <div class="btn-row">
+                <button id="exportCsvBtn" class="btn btn-soft">Export CSV</button>
+                <button id="exportXlsxBtn" class="btn btn-soft-purple">Export Excel (.xlsx)</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -625,39 +535,65 @@
           </section>
         </section>
 
-        <!-- VIEW: BANK & INCOME -->
-        <section id="view-bank" class="view">
-          <div class="kpi-grid-3">
-            <article class="kpi-card kpi-purple">
-              <div class="kpi-label">Available in bank account</div>
-              <div class="kpi-value" id="bankBalance">—</div>
-              <div class="kpi-hint" id="bankBalanceHint">Set your opening balance first</div>
-            </article>
+        <!-- VIEW: MY SAVINGS -->
+        <section id="view-savings" class="view">
+          <section class="filter-bar card">
+            <div class="filter-group">
+              <label for="savMonthPick">Month</label>
+              <input id="savMonthPick" type="month" class="input" />
+            </div>
+            <div class="savings-total-pill">
+              <span>Total savings (all months)</span>
+              <strong id="savTotalAll">₹0</strong>
+            </div>
+          </section>
+
+          <div class="kpi-grid-4">
             <article class="kpi-card kpi-blue">
               <div class="kpi-label">Income this month</div>
-              <div class="kpi-value" id="bankIncomeMonth">₹0</div>
-              <div class="kpi-hint" id="bankIncomeYear">This year: ₹0</div>
+              <div class="kpi-value" id="savKpiIncome">₹0</div>
+              <div class="kpi-hint">Salary &amp; other income you added</div>
+            </article>
+            <article class="kpi-card kpi-red">
+              <div class="kpi-label">My spending this month</div>
+              <div class="kpi-value" id="savKpiSpent">₹0</div>
+              <div class="kpi-hint">Your share of all expenses</div>
+            </article>
+            <article class="kpi-card kpi-purple">
+              <div class="kpi-label">Balance after spending</div>
+              <div class="kpi-value" id="savKpiBalance">₹0</div>
+              <div class="kpi-hint">Income − my spending</div>
             </article>
             <article class="kpi-card kpi-green">
-              <div class="kpi-label">Saved from income this month</div>
-              <div class="kpi-value" id="bankSaveRate">—</div>
-              <div class="kpi-hint">Savings ÷ income</div>
+              <div class="kpi-label">Saved this month</div>
+              <div class="kpi-value" id="savKpiSaved">₹0</div>
+              <div class="kpi-hint" id="savKpiSavedHint">Moved to savings account</div>
             </article>
           </div>
+
+          <section class="card tally-card">
+            <div class="card-header">
+              <div>
+                <h2>Does this month tally?</h2>
+                <p class="muted" id="tallyMonthLabel">Income − spending = balance → savings</p>
+              </div>
+            </div>
+            <div id="tallyBody" class="tally-grid"></div>
+          </section>
 
           <div class="add-expense-layout">
             <section class="card">
               <div class="card-header">
                 <div>
-                  <h2>Add salary or income</h2>
-                  <p class="muted">Money credited to your bank account. Savings move only if you choose an amount below.</p>
+                  <h2>Add income</h2>
+                  <p class="muted">Salary or any money credited to your account</p>
                 </div>
               </div>
               <form id="incomeForm" class="expense-form" novalidate>
                 <div class="form-grid-2">
                   <div class="field">
                     <label for="incomeAmount">Amount (₹) *</label>
-                    <input id="incomeAmount" type="number" inputmode="decimal" min="0.01" step="0.01" class="input" placeholder="Type the amount credited" required />
+                    <input id="incomeAmount" type="number" inputmode="decimal" min="0.01" step="0.01" class="input" placeholder="Type the amount" required />
                   </div>
                   <div class="field">
                     <label for="incomeDate">Date *</label>
@@ -670,102 +606,26 @@
                     <select id="incomeSource" class="input">
                       <option value="Salary">Salary</option>
                       <option value="Bonus">Bonus</option>
-                      <option value="Refund">Refund</option>
                       <option value="Other">Other income</option>
                     </select>
                   </div>
                   <div class="field">
                     <label for="incomeNotes">Notes (optional)</label>
-                    <input id="incomeNotes" type="text" class="input" maxlength="300" placeholder="e.g. December salary" />
+                    <input id="incomeNotes" type="text" class="input" maxlength="300" placeholder="e.g. January salary" />
                   </div>
-                </div>
-                <div class="field save-now-box">
-                  <label for="incomeSaveNow">Move some to savings now? (optional)</label>
-                  <input id="incomeSaveNow" type="number" inputmode="decimal" min="0" step="0.01" class="input" placeholder="Leave empty if not now" />
-                  <span class="exp-sub" id="incomeSavePreview">Nothing goes to savings unless you type an amount.</span>
                 </div>
                 <div class="form-error hidden" id="incomeError"></div>
                 <div style="display:flex;justify-content:flex-end;">
-                  <button type="submit" class="btn btn-primary">Save income</button>
+                  <button type="submit" class="btn btn-primary">Save Income</button>
                 </div>
               </form>
-            </section>
-
-            <aside class="card">
-              <div class="card-header">
-                <div>
-                  <h2>How your balance is worked out</h2>
-                  <p class="muted">From the date you entered your opening balance</p>
-                </div>
-              </div>
-              <div id="bankBreakdown" class="preview-list"></div>
-              <button class="btn btn-soft" style="margin-top:12px;width:100%;" data-goto="settings">Change opening balance</button>
-            </aside>
-          </div>
-
-          <section class="card">
-            <div class="card-header wrap-gap">
-              <div>
-                <h2>Income history</h2>
-                <p class="muted" id="incomeSummary">All salary and other income you added</p>
-              </div>
-            </div>
-            <div id="incomeList" class="entry-list"></div>
-          </section>
-        </section>
-
-        <!-- VIEW: SAVINGS -->
-        <section id="view-savings" class="view">
-          <div class="kpi-grid-4">
-            <article class="kpi-card kpi-green">
-              <div class="kpi-label">Total savings</div>
-              <div class="kpi-value" id="savTotal">₹0</div>
-              <div class="kpi-hint" id="savTotalHint">All months together</div>
-            </article>
-            <article class="kpi-card kpi-purple">
-              <div class="kpi-label">Saved this month</div>
-              <div class="kpi-value" id="savMonth">₹0</div>
-              <div class="kpi-hint" id="savMonthHint">Set a monthly target in Settings</div>
-            </article>
-            <article class="kpi-card kpi-blue">
-              <div class="kpi-label">Monthly average</div>
-              <div class="kpi-value" id="savAvg">₹0</div>
-              <div class="kpi-hint" id="savAvgHint">Across months you saved</div>
-            </article>
-            <article class="kpi-card kpi-lavender">
-              <div class="kpi-label">Target streak</div>
-              <div class="kpi-value" id="savStreak">—</div>
-              <div class="kpi-hint" id="savStreakHint">Months in a row you hit your target</div>
-            </article>
-          </div>
-
-          <section class="card goal-card" id="goalCard">
-            <div class="card-header">
-              <div>
-                <h2>My savings goal</h2>
-                <p class="muted" id="goalSub">You choose the goal in Settings</p>
-              </div>
-              <button class="btn btn-ghost btn-sm" data-goto="settings">Set goal →</button>
-            </div>
-            <div id="goalBody"></div>
-          </section>
-
-          <div class="add-expense-layout">
-            <section class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Saved each month</h2>
-                  <p class="muted">Tap a bar to see that month</p>
-                </div>
-              </div>
-              <div id="savChart" class="chart-box"></div>
             </section>
 
             <section class="card">
               <div class="card-header">
                 <div>
                   <h2>Add to savings</h2>
-                  <p class="muted">Type how much you moved — the app never fills this for you</p>
+                  <p class="muted">Type how much you moved to savings</p>
                 </div>
               </div>
               <form id="savingsForm" class="expense-form" novalidate>
@@ -789,7 +649,7 @@
                 </div>
                 <div class="form-error hidden" id="savError"></div>
                 <div style="display:flex;justify-content:flex-end;">
-                  <button type="submit" class="btn btn-primary">Save</button>
+                  <button type="submit" class="btn btn-primary">Save to Savings</button>
                 </div>
               </form>
             </section>
@@ -798,173 +658,78 @@
           <section class="card">
             <div class="card-header">
               <div>
-                <h2>Month by month</h2>
-                <p class="muted">What you saved in each month and your running total</p>
+                <h2>Saved each month</h2>
+                <p class="muted">Tap a bar to see the amount</p>
+              </div>
+            </div>
+            <div id="savChart" class="chart-box"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2>Month-wise savings</h2>
+                <p class="muted">Income, spending, balance and savings for every month</p>
               </div>
             </div>
             <div class="table-wrap">
-              <table class="data-table compact-table">
+              <table class="data-table savings-table">
                 <thead>
                   <tr>
                     <th>Month</th>
+                    <th class="num">Income</th>
+                    <th class="num">Spent</th>
+                    <th class="num">Balance</th>
                     <th class="num">Saved</th>
-                    <th class="num">Taken out</th>
-                    <th class="num">Net</th>
-                    <th>Target</th>
-                    <th class="num">Running total</th>
+                    <th class="num">Not saved</th>
+                    <th class="num">Total saved</th>
                   </tr>
                 </thead>
                 <tbody id="savMonthBody"></tbody>
+                <tfoot id="savMonthFoot"></tfoot>
               </table>
             </div>
           </section>
 
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Savings entries</h2>
-                <p class="muted">Every amount you added or took out</p>
+          <div class="settings-grid">
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Income entries</h2>
+                  <p class="muted" id="incomeListSub">For the selected month</p>
+                </div>
               </div>
-            </div>
-            <div id="savEntryList" class="entry-list"></div>
-          </section>
-        </section>
-
-        <!-- VIEW: ALERTS -->
-        <section id="view-alerts" class="view">
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Right now</h2>
-                <p class="muted">Alerts come from the limits you set. Nothing is set for you.</p>
+              <div id="incomeList" class="entry-list"></div>
+            </section>
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Savings entries</h2>
+                  <p class="muted" id="savListSub">For the selected month</p>
+                </div>
               </div>
-              <button class="btn btn-ghost btn-sm" data-goto="settings">Change limits →</button>
-            </div>
-            <div id="alertsNowList" class="alert-list"></div>
-          </section>
-
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>Email alerts</h2>
-                <p class="muted" id="emailStatusText">Checking email setup…</p>
-              </div>
-            </div>
-            <div class="table-wrap">
-              <table class="data-table compact-table">
-                <thead>
-                  <tr>
-                    <th>When</th>
-                    <th>Alert</th>
-                    <th>Emailed</th>
-                  </tr>
-                </thead>
-                <tbody id="alertLogBody"></tbody>
-              </table>
-            </div>
-          </section>
+              <div id="savEntryList" class="entry-list"></div>
+            </section>
+          </div>
         </section>
 
         <!-- VIEW 6: SETTINGS -->
         <section id="view-settings" class="view">
-          <form id="settingsForm" class="settings-form">
-            <div class="settings-grid">
-              <section class="card">
-                <div class="card-header">
-                  <div>
-                    <h2>Bank account</h2>
-                    <p class="muted">Your balance on a date you choose. Everything after it is added or taken away.</p>
-                  </div>
+          <div class="settings-grid">
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Household &amp; Kaviya's Preferences</h2>
+                  <p class="muted">Personal budget target and default sharing members</p>
+                </div>
+              </div>
+              <form id="settingsForm" class="settings-form">
+                <div class="field">
+                  <label>Primary User</label>
+                  <input type="text" class="input" value="Kaviya (Me — Primary Account)" disabled />
                 </div>
                 <div class="field">
-                  <label for="settingOpening">Opening bank balance (₹)</label>
-                  <input id="settingOpening" type="number" inputmode="decimal" step="0.01" class="input" placeholder="Not set" />
-                </div>
-                <div class="field">
-                  <label for="settingOpeningDate">Balance as on</label>
-                  <input id="settingOpeningDate" type="date" class="input" />
-                </div>
-                <div class="field">
-                  <label for="settingLowBalance">Warn me when balance goes below (₹)</label>
-                  <input id="settingLowBalance" type="number" inputmode="decimal" min="0" step="1" class="input" placeholder="Not set" />
-                </div>
-              </section>
-
-              <section class="card">
-                <div class="card-header">
-                  <div>
-                    <h2>Monthly limits</h2>
-                    <p class="muted">Leave a box empty to switch that limit off. Alerts at 50%, 80% and 100%.</p>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="settingBudget">Total spending budget / month (₹)</label>
-                  <input id="settingBudget" type="number" inputmode="decimal" min="0" step="1" class="input" placeholder="Not set" />
-                </div>
-                <div class="field">
-                  <label for="settingSharedLimit">Shared house expenses limit / month (₹, my share)</label>
-                  <input id="settingSharedLimit" type="number" inputmode="decimal" min="0" step="1" class="input" placeholder="Not set" />
-                </div>
-                <label class="check-row">
-                  <input type="checkbox" id="settingExcludeRent" />
-                  <span>Don't count Rent in the shared limit</span>
-                </label>
-              </section>
-
-              <section class="card">
-                <div class="card-header">
-                  <div>
-                    <h2>Savings</h2>
-                    <p class="muted">Your target for each month and your big goal</p>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="settingSavingsTarget">Savings target / month (₹)</label>
-                  <input id="settingSavingsTarget" type="number" inputmode="decimal" min="0" step="1" class="input" placeholder="Not set" />
-                </div>
-                <div class="field">
-                  <label for="settingSavingsGoal">Big savings goal (₹)</label>
-                  <input id="settingSavingsGoal" type="number" inputmode="decimal" min="0" step="1" class="input" placeholder="Not set" />
-                </div>
-              </section>
-
-              <section class="card">
-                <div class="card-header">
-                  <div>
-                    <h2>Category limits</h2>
-                    <p class="muted">Optional limit per category for my share, e.g. Food. Empty = no limit.</p>
-                  </div>
-                </div>
-                <div id="categoryLimitRows" class="cat-limit-rows"></div>
-              </section>
-
-              <section class="card">
-                <div class="card-header">
-                  <div>
-                    <h2>Email alerts</h2>
-                    <p class="muted" id="emailSetupHint">Get the same alerts by email</p>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="settingAlertEmail">Send alerts to</label>
-                  <input id="settingAlertEmail" type="email" inputmode="email" autocomplete="email" class="input" placeholder="your@email.com" />
-                </div>
-                <label class="check-row">
-                  <input type="checkbox" id="settingEmailOn" />
-                  <span>Email me when an alert appears</span>
-                </label>
-                <button type="button" class="btn btn-soft" id="testEmailBtn">Send a test email</button>
-              </section>
-
-              <section class="card">
-                <div class="card-header">
-                  <div>
-                    <h2>Sharing</h2>
-                    <p class="muted">Who is ticked by default for a shared bill</p>
-                  </div>
-                </div>
-                <div class="field">
-                  <label>Rental house members</label>
+                  <label>Rental House Members</label>
                   <div class="member-pills-static">
                     <span class="pill-badge pill-purple">Kaviya (Me)</span>
                     <span class="pill-badge pill-neutral">Elakiya</span>
@@ -973,23 +738,22 @@
                   </div>
                 </div>
                 <div class="field">
-                  <label>Default "Shared Among" selection</label>
+                  <label for="settingBudget">My Monthly Budget Target (₹)</label>
+                  <input id="settingBudget" type="number" inputmode="decimal" min="0" step="1" class="input" placeholder="Not set — type your budget" />
+                </div>
+                <div class="field">
+                  <label>Default "Shared Among" Selection</label>
                   <div id="settingDefaultMembers" class="checkbox-pills"></div>
                 </div>
-              </section>
-            </div>
-            <div class="settings-save-bar">
-              <span class="muted" id="settingsSavedText">Changes are saved to your database when you tap Save.</span>
-              <button type="submit" class="btn btn-primary">Save my settings</button>
-            </div>
-          </form>
+                <button type="submit" class="btn btn-primary">Save Preferences</button>
+              </form>
+            </section>
 
-          <div class="settings-grid">
             <section class="card">
               <div class="card-header">
                 <div>
                   <h2>Expense Categories</h2>
-                  <p class="muted">Add custom categories for your expenses</p>
+                  <p class="muted">Add custom categories for your household expenses</p>
                 </div>
               </div>
               <form id="addCategoryForm" class="inline-form">
@@ -1002,12 +766,15 @@
             <section class="card">
               <div class="card-header">
                 <div>
-                  <h2>Data</h2>
-                  <p class="muted">Everything is stored in your Supabase database</p>
+                  <h2>Export &amp; Data Management</h2>
+                  <p class="muted">Backup your records</p>
                 </div>
               </div>
               <div class="data-actions-stack">
-                <button id="clearDataBtn" class="btn btn-danger-soft">Delete all expenses, income &amp; savings</button>
+                <button id="settingsExportCsv" class="btn btn-soft">Download Full CSV Backup</button>
+                <button id="settingsExportXlsx" class="btn btn-soft-purple">Download Full Excel (.xlsx) Workbook</button>
+                <hr class="divider" />
+                <button id="clearDataBtn" class="btn btn-danger-soft">Clear All Expenses, Income &amp; Savings</button>
               </div>
             </section>
           </div>
@@ -1046,42 +813,6 @@
       </div>
     </div>
   </div>
-
-  <!-- Alert Pop-up -->
-  <div id="alertModal" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="alertModalTitle">
-    <div class="modal-card modal-sm">
-      <div class="modal-body alert-modal-body">
-        <span id="alertModalTag" class="pill-badge pill-amber">Heads up</span>
-        <h2 id="alertModalTitle">Alert</h2>
-        <p id="alertModalMessage" class="confirm-msg"></p>
-        <div class="modal-footer">
-          <button id="alertModalOk" class="btn btn-primary">Got it</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Mobile Bottom Navigation (iPhone) -->
-  <nav class="bottom-nav" aria-label="Quick navigation">
-    <button class="bn-item" data-view="dashboard">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>
-      <span>Home</span>
-    </button>
-    <button class="bn-item" data-view="savings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20V10M10 20V6M16 20v-8M22 20H2"></path></svg>
-      <span>Savings</span>
-    </button>
-    <button class="bn-add" data-view="add-expense" aria-label="Add expense">+</button>
-    <button class="bn-item" data-view="alerts">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"></path><path d="M13.7 20a2 2 0 0 1-3.4 0"></path></svg>
-      <span>Alerts</span>
-      <span id="bnAlertsCount" class="bn-count hidden">0</span>
-    </button>
-    <button class="bn-item" id="bnMenuBtn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
-      <span>More</span>
-    </button>
-  </nav>
 
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>

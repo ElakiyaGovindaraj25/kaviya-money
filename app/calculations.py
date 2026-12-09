@@ -41,13 +41,13 @@ def compute_expense_breakdown(
     split_type: SplitType,
     custom_values: Dict[str, float],
 ) -> ComputedExpense:
-    """Compute member shares, the primary user's (Kaviya's) share, and her settlements only.
+    """Compute member shares, Kaviya's personal share, and Kaviya-only settlements.
 
     Rules enforced:
     1. Personal expense: 100% belongs to Kaviya, paid_by is Kaviya, zero settlements.
     2. Shared expense: split accurately to exact paise using equal, custom_amount, or
        custom_percentage. Only Kaviya's share counts as Kaviya's expense.
-    3. If Kaviya paid, other shared members owe Kaviya their shares.
+    3. If Kaviya paid > Kaviya's share, other shared members owe Kaviya their shares.
     4. If another member paid, Kaviya owes that payer only Kaviya's share.
     5. Other members' independent balances with each other are never created or stored.
     """

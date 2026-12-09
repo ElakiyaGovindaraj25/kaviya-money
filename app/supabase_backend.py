@@ -12,36 +12,40 @@ from .calculations import compute_expense_breakdown
 from .models import (
     HOUSE_MEMBERS,
     PRIMARY_USER,
-    AlertNotify,
     CategoryCreate,
     ExpenseCreate,
     ExpenseUpdate,
-    IncomeCreate,
-    SavingsCreate,
     SettlementAction,
     SettingsUpdate,
+    IncomeCreate,
+    SavingsCreate,
 )
-from .settings_store import parse_settings, updates_to_rows
 
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
 def _base_url() -> str:
+    # Kaviya's own Supabase project — set in Vercel environment variables.
     url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     if not url:
-        raise RuntimeError(
-            "SUPABASE_URL is not set. Add it in Vercel → Project → Settings → Environment Variables."
-        )
+        raise RuntimeError("SUPABASE_URL is not set (Vercel → Project → Settings → Environment Variables).")
     return url
 
 
 def _api_key() -> str:
     key = os.environ.get("SUPABASE_KEY", "")
     if not key:
-        raise RuntimeError(
-            "SUPABASE_KEY is not set. Add your Supabase publishable (anon) key in Vercel environment variables."
-        )
+        raise RuntimeError("SUPABASE_KEY is not set (use the Supabase publishable / anon key).")
     return key
+
+
+def _budget_or_none(raw: Any) -> Optional[float]:
+    """The monthly budget is optional. Missing, empty or 0 means not set."""
+    try:
+        val = round(float(raw), 2)
+    except (TypeError, ValueError):
+        return None
+    return val if val > 0 else None
 
 
 def _today_str() -> str:
@@ -537,7 +541,7 @@ def get_dashboard_summary(year: Optional[str] = None, month: Optional[str] = Non
             "overall_pending_to_pay": round(overall_pay, 2),
             "overall_others_owe_me": round(overall_rec, 2),
         },
-        "monthly_budget": parse_settings(settings_map, [])["monthly_budget"],
+        "monthly_budget": _budget_or_none(settings_map.get("monthly_budget")),
         "category_breakdown": categories_sorted,
         "recent_expenses": exp_filtered[:6],
         "pending_settlements": pending_list[:6],
@@ -653,23 +657,36 @@ def get_settings() -> Dict[str, Any]:
     settings_rows = _sb_request("settings?select=*") or []
     cats = _sb_request("categories?select=id,name,is_default&order=is_default.desc,name.asc") or []
     settings_map = {r["key"]: r["value"] for r in settings_rows}
-    return parse_settings(
-        settings_map,
-        [{"id": int(c["id"]), "name": c["name"], "is_default": bool(c["is_default"])} for c in cats],
-    )
+    return {
+        "primary_user": PRIMARY_USER,
+        "members": HOUSE_MEMBERS,
+        "monthly_budget": _budget_or_none(settings_map.get("monthly_budget")),
+        "default_shared_among": json.loads(
+            settings_map.get("default_shared_among", json.dumps(HOUSE_MEMBERS))
+        ),
+        "categories": [
+            {"id": int(c["id"]), "name": c["name"], "is_default": bool(c["is_default"])} for c in cats
+        ],
+    }
 
 
 def update_settings(payload: SettingsUpdate) -> Dict[str, Any]:
-    upserts, deletes = updates_to_rows(payload)
-    if upserts:
+    rows = []
+    if "monthly_budget" in payload.model_fields_set:
+        if payload.monthly_budget:
+            rows.append({"key": "monthly_budget", "value": str(round(payload.monthly_budget, 2))})
+        else:
+            # Empty or 0 means "no budget" — remove it.
+            _sb_request("settings?key=eq.monthly_budget", method="DELETE")
+    if payload.default_shared_among is not None:
+        rows.append({"key": "default_shared_among", "value": json.dumps(payload.default_shared_among)})
+    if rows:
         _sb_request(
             "settings?on_conflict=key",
             method="POST",
-            body=[{"key": k, "value": v} for k, v in upserts],
+            body=rows,
             extra_headers={"Prefer": "resolution=merge-duplicates"},
         )
-    for key in deletes:
-        _sb_request(f"settings?key=eq.{urllib.parse.quote(key)}", method="DELETE")
     return get_settings()
 
 
@@ -701,11 +718,10 @@ def clear_all_data() -> None:
     _sb_request("expenses?id=gt.0", method="DELETE")
     _sb_request("income?id=gt.0", method="DELETE")
     _sb_request("savings?id=gt.0", method="DELETE")
-    _sb_request("alert_log?key=neq.__none__", method="DELETE")
 
 
 # =========================================================================
-# INCOME, SAVINGS, ALERT LOG
+# INCOME & SAVINGS
 # =========================================================================
 def _date_query(year: Optional[str], month: Optional[str]) -> str:
     if year and year != "all" and month and month != "all":
@@ -789,27 +805,3 @@ def delete_savings(savings_id: int) -> bool:
         f"savings?id=eq.{savings_id}", method="DELETE", extra_headers={"Prefer": "return=representation"}
     )
     return bool(rows)
-
-
-def get_alert_log(key: str) -> Optional[Dict[str, Any]]:
-    rows = _sb_request(f"alert_log?key=eq.{urllib.parse.quote(key, safe='')}&select=*") or []
-    return rows[0] if rows else None
-
-
-def save_alert_log(alert: AlertNotify, emailed: bool) -> None:
-    _sb_request(
-        "alert_log?on_conflict=key",
-        method="POST",
-        body={
-            "key": alert.key,
-            "level": alert.level,
-            "title": alert.title,
-            "message": alert.message,
-            "emailed": emailed,
-        },
-        extra_headers={"Prefer": "resolution=merge-duplicates"},
-    )
-
-
-def list_alert_log(limit: int = 50) -> List[Dict[str, Any]]:
-    return _sb_request(f"alert_log?select=*&order=created_at.desc&limit={int(limit)}") or []

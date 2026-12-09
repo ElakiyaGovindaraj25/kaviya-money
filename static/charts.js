@@ -54,6 +54,11 @@
   }
   window.addEventListener("scroll", hideTooltip, { passive: true });
 
+  function chartWidth(container, max) {
+    const w = container.clientWidth || max;
+    return Math.max(300, Math.min(max, Math.round(w)));
+  }
+
   function polarToCartesian(cx, cy, r, angleDeg) {
     const rad = ((angleDeg - 90) * Math.PI) / 180.0;
     return {
@@ -168,11 +173,6 @@
     });
   }
 
-  function chartWidth(container, max) {
-    const w = container.clientWidth || max;
-    return Math.max(300, Math.min(max, Math.round(w)));
-  }
-
   function renderBarChart(container, series) {
     if (!container) return;
     if (!series || series.length === 0 || series.every((d) => d.total_spending <= 0)) {
@@ -180,9 +180,9 @@
       return;
     }
 
-    const width = chartWidth(container, 560);
+    const width = 560;
     const height = 260;
-    const pad = { top: 20, right: 10, bottom: 38, left: 48 };
+    const pad = { top: 20, right: 16, bottom: 38, left: 60 };
     const chartW = width - pad.left - pad.right;
     const chartH = height - pad.top - pad.bottom;
 
@@ -259,9 +259,9 @@
       return;
     }
 
-    const width = chartWidth(container, 880);
+    const width = 880;
     const height = 250;
-    const pad = { top: 22, right: 18, bottom: 36, left: 50 };
+    const pad = { top: 22, right: 24, bottom: 36, left: 62 };
     const chartW = width - pad.left - pad.right;
     const chartH = height - pad.top - pad.bottom;
 
@@ -345,7 +345,7 @@
   }
 
   // Savings per month. Bars can be negative when more was taken out than added.
-  function renderSavingsChart(container, series, target) {
+  function renderSavingsChart(container, series, target = null) {
     if (!container) return;
     if (!series || !series.length) {
       container.innerHTML = `<div class="empty-state">Your monthly savings chart appears after your first saving.</div>`;

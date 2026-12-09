@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import unittest
 from pathlib import Path
 
+from openpyxl import load_workbook
+
 from app import main as api_routes
 from app.calculations import compute_expense_breakdown
 from app.database import init_db
 from app.models import (
-    AlertNotify,
     ExpenseCreate,
     ExpenseUpdate,
     IncomeCreate,
@@ -26,7 +28,7 @@ class ExpenseTrackerTests(unittest.TestCase):
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp_dir.name) / "test_expenses.db"
         os.environ["MY_EXPENSE_DB_PATH"] = str(self.db_path)
-        init_db(self.db_path)
+        init_db(self.db_path, seed=False)
 
     def tearDown(self) -> None:
         os.environ.pop("MY_EXPENSE_DB_PATH", None)
@@ -195,101 +197,87 @@ class ExpenseTrackerTests(unittest.TestCase):
         self.assertEqual(dash_after["cards"]["total_monthly_spending"], 0.0)
         self.assertEqual(dash_after["cards"]["pending_amount_to_pay"], 0.0)
 
+    def test_analytics_and_exports(self) -> None:
+        # No sample data any more — add a few of Kaviya's own entries first.
+        for name, amt, cat in [("House Rent - November", 16000, "Rent"), ("Groceries", 2400, "Groceries"), ("Wi-Fi", 1000, "Internet")]:
+            api_routes.api_create_expense(
+                ExpenseCreate(name=name, total_amount=amt, date="2026-11-05", category=cat,
+                              paid_by="Kaviya", expense_type="shared", shared_among=ALL_FOUR)
+            )
+        ana = api_routes.api_analytics(year="2026", month="11")
+        self.assertGreater(ana["total_spending"], 0)
+        self.assertEqual(ana["highest_category"]["category"], "Rent")
+        self.assertIsNotNone(ana["lowest_category"])
+        self.assertEqual(len(ana["monthly_series"]), 12)
+
+        csv_res = api_routes.api_export_csv(
+            year="2026", month="11", category=None, paid_by=None, expense_type=None, search=None
+        )
+        self.assertIn("House Rent - November", csv_res.body.decode("utf-8"))
+
+        xlsx_res = api_routes.api_export_xlsx(
+            year="2026", month="11", category=None, paid_by=None, expense_type=None, search=None
+        )
+        wb = load_workbook(io.BytesIO(xlsx_res.body))
+        self.assertIn("My Expense History", wb.sheetnames)
+        self.assertIn("My Settlements", wb.sheetnames)
+
+
+    def test_starts_empty_with_no_default_budget(self) -> None:
+        s = api_routes.api_get_settings()
+        self.assertIsNone(s["monthly_budget"])
+        self.assertEqual(s["primary_user"], "Kaviya")
+        self.assertEqual(api_routes.api_list_expenses(year=None, month=None, category=None, paid_by=None,
+                                                      expense_type=None, search=None)["items"], [])
+        self.assertEqual(api_routes.api_list_income()["items"], [])
+        self.assertEqual(api_routes.api_list_savings()["items"], [])
+        dash = api_routes.api_dashboard(year="2026", month="12")
+        self.assertIsNone(dash["monthly_budget"])
+        self.assertEqual(dash["cards"]["total_monthly_spending"], 0.0)
+
+    def test_budget_set_and_clear(self) -> None:
+        api_routes.api_update_settings(SettingsUpdate(monthly_budget=15000))
+        self.assertEqual(api_routes.api_get_settings()["monthly_budget"], 15000.0)
+        api_routes.api_update_settings(SettingsUpdate(monthly_budget=None))
+        self.assertIsNone(api_routes.api_get_settings()["monthly_budget"])
+        # Saving only members must not touch the budget
+        api_routes.api_update_settings(SettingsUpdate(monthly_budget=9000))
+        api_routes.api_update_settings(SettingsUpdate(default_shared_among=["Kaviya", "Elakiya"]))
+        self.assertEqual(api_routes.api_get_settings()["monthly_budget"], 9000.0)
+
     def test_personal_expense_must_be_paid_by_kaviya(self) -> None:
         with self.assertRaises(ValueError):
             compute_expense_breakdown(
-                total_amount=100,
-                paid_by="Swathi",
-                expense_type="personal",
-                shared_among=["Swathi"],
-                split_type="equal",
-                custom_values={},
+                total_amount=100, paid_by="Swathi", expense_type="personal",
+                shared_among=["Swathi"], split_type="equal", custom_values={},
             )
 
-    def test_no_money_defaults_until_kaviya_sets_them(self) -> None:
-        s = api_routes.api_get_settings()
-        for key in ("monthly_budget", "shared_limit", "savings_target", "savings_goal",
-                    "low_balance_alert", "opening_balance"):
-            self.assertIsNone(s[key], key)
-        self.assertEqual(s["category_limits"], {})
-        self.assertFalse(s["email_alerts_enabled"])
-        self.assertEqual(s["primary_user"], "Kaviya")
-
-        dash = api_routes.api_dashboard(year="2026", month="12")
-        self.assertIsNone(dash["monthly_budget"])
-
-    def test_settings_set_and_clear(self) -> None:
-        api_routes.api_update_settings(
-            SettingsUpdate(shared_limit=2000, category_limits={"Food": 1500, "Gas": 0},
-                           savings_goal=200000, opening_balance=1000, opening_balance_date="2026-12-01")
-        )
-        s = api_routes.api_get_settings()
-        self.assertEqual(s["shared_limit"], 2000.0)
-        self.assertEqual(s["category_limits"], {"Food": 1500.0})
-        self.assertEqual(s["savings_goal"], 200000.0)
-        self.assertEqual(s["opening_balance"], 1000.0)
-
-        # Sending null switches a limit off again; untouched fields stay as they were
-        api_routes.api_update_settings(SettingsUpdate(shared_limit=None))
-        s = api_routes.api_get_settings()
-        self.assertIsNone(s["shared_limit"])
-        self.assertEqual(s["savings_goal"], 200000.0)
-
-    def test_income_and_savings_by_month(self) -> None:
+    def test_month_wise_savings(self) -> None:
         api_routes.api_create_income(IncomeCreate(amount=30000, date="2027-01-01"))
-        api_routes.api_create_savings(SavingsCreate(amount=5000, date="2027-01-02"))
-        api_routes.api_create_savings(SavingsCreate(amount=7000, date="2027-02-02"))
-        api_routes.api_create_savings(SavingsCreate(amount=1000, date="2027-02-20", kind="withdraw"))
+        api_routes.api_create_savings(SavingsCreate(amount=7000, date="2027-01-25"))
+        api_routes.api_create_savings(SavingsCreate(amount=10000, date="2027-02-25"))
+        api_routes.api_create_savings(SavingsCreate(amount=20000, date="2027-03-25"))
+        api_routes.api_create_savings(SavingsCreate(amount=2000, date="2027-03-28", kind="withdraw"))
 
-        jan = api_routes.api_list_savings(year="2027", month="01")["items"]
-        self.assertEqual([x["amount"] for x in jan], [5000.0])
-        feb = api_routes.api_list_savings(year="2027", month="02")["items"]
-        self.assertEqual(sorted((x["kind"], x["amount"]) for x in feb), [("deposit", 7000.0), ("withdraw", 1000.0)])
-        self.assertEqual(len(api_routes.api_list_income()["items"]), 1)
+        self.assertEqual([x["amount"] for x in api_routes.api_list_savings(year="2027", month="01")["items"]], [7000.0])
+        self.assertEqual([x["amount"] for x in api_routes.api_list_savings(year="2027", month="02")["items"]], [10000.0])
+        mar = api_routes.api_list_savings(year="2027", month="03")["items"]
+        self.assertEqual(sorted((x["kind"], x["amount"]) for x in mar), [("deposit", 20000.0), ("withdraw", 2000.0)])
+        all_items = api_routes.api_list_savings()["items"]
+        total = sum(x["amount"] if x["kind"] == "deposit" else -x["amount"] for x in all_items)
+        self.assertEqual(total, 35000.0)
+        self.assertEqual(len(api_routes.api_list_income(year="2027", month="01")["items"]), 1)
 
-        sid = feb[0]["id"]
-        self.assertTrue(api_routes.api_delete_savings(sid)["deleted"])
-        self.assertEqual(len(api_routes.api_list_savings(year="2027", month="02")["items"]), 1)
+        self.assertTrue(api_routes.api_delete_savings(mar[0]["id"])["deleted"])
+        self.assertEqual(len(api_routes.api_list_savings(year="2027", month="03")["items"]), 1)
 
-    def test_alert_logged_once_without_email(self) -> None:
-        alert = AlertNotify(key="2026-12:shared:50", level="info", title="Half used", message="₹1,000 left")
-        res = api_routes.api_alert_notify(alert)
-        self.assertFalse(res["sent"])
-        log = api_routes.api_alert_log()["items"]
-        self.assertEqual(len(log), 1)
-        api_routes.api_alert_notify(alert)
-        self.assertEqual(len(api_routes.api_alert_log()["items"]), 1)
-
-    def test_alert_email_sent_once_when_enabled(self) -> None:
-        from unittest import mock
-
-        sent = []
-
-        class FakeSMTP:
-            def __init__(self, *a, **k): pass
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-            def starttls(self, **k): pass
-            def login(self, u, p): pass
-            def send_message(self, msg): sent.append(msg)
-
-        api_routes.api_update_settings(SettingsUpdate(email_alerts_enabled=True, alert_email="kaviya@example.com"))
-        env = {"SMTP_HOST": "smtp.example.com", "SMTP_USER": "bot@example.com", "SMTP_PASSWORD": "x"}
-        alert = AlertNotify(key="2026-12:shared:80", level="warn", title="Only ₹400 left", message="Slow down")
-        with mock.patch.dict(os.environ, env), mock.patch("smtplib.SMTP", FakeSMTP):
-            first = api_routes.api_alert_notify(alert)
-            second = api_routes.api_alert_notify(alert)
-        self.assertTrue(first["sent"])
-        self.assertTrue(second.get("already_sent"))
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0]["To"], "kaviya@example.com")
-        self.assertIn("Only ₹400 left", sent[0]["Subject"])
-
-    def test_clear_all_data_keeps_settings(self) -> None:
+    def test_clear_all_removes_income_and_savings(self) -> None:
         api_routes.api_update_settings(SettingsUpdate(monthly_budget=12000))
         api_routes.api_create_income(IncomeCreate(amount=100, date="2026-12-01"))
+        api_routes.api_create_savings(SavingsCreate(amount=50, date="2026-12-02"))
         api_routes.api_clear_data()
         self.assertEqual(api_routes.api_list_income()["items"], [])
+        self.assertEqual(api_routes.api_list_savings()["items"], [])
         self.assertEqual(api_routes.api_get_settings()["monthly_budget"], 12000.0)
 
 
